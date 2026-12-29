@@ -114,6 +114,9 @@ public final class MixinPolicy {
             final boolean artOfForgingPresent,
             final boolean rapierPresent
     ) {
+        if (mixinClassName.equals(MIXIN_PACKAGE + "aviation.SablePhysicsChunkTicketManagerMixin")) {
+            return config.chunkLeakGuardEnabled();
+        }
         if (mixinClassName.startsWith(MIXIN_PACKAGE + "aviation.")) {
             return simulatedPresent && createPresent;
         }

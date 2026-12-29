@@ -8,6 +8,12 @@ import org.junit.jupiter.api.Test;
 
 final class SableGuardMixinPluginTest {
     @Test
+    void physicsTicketsDoNotRequireCreateOrSimulated() {
+        String hook = MixinPolicy.MIXIN_PACKAGE + "aviation.SablePhysicsChunkTicketManagerMixin";
+        assertTrue(MixinPolicy.shouldApply(hook, SableGuardConfig.defaults(), false, false, false, false, false));
+    }
+
+    @Test
     void aviationRequiresBothOptionalMods() {
         var cfg = SableGuardConfig.defaults();
         String engine = MixinPolicy.MIXIN_PACKAGE + "aviation.SimulatedPortableEngineMixin";

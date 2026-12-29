@@ -37,6 +37,7 @@
     "aviation.SimulatedRopeStrandHolderGuardMixin",
     "aviation.SimulatedLaserBehaviourMixin",
     "aviation.CreateRotationPropagatorGuardMixin",
+    "aviation.SablePhysicsChunkTicketManagerMixin",
     "optional.DragonMistEffectGuardMixin"
   ],
   "injectors": {

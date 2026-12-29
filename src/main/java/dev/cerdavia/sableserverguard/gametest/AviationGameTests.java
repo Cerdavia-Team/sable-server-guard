@@ -1,5 +1,24 @@
 package dev.cerdavia.sableserverguard.gametest;
 
+import dev.ryanhcode.sable.api.physics.PhysicsPipeline;
+import dev.ryanhcode.sable.api.physics.PhysicsPipelineBody;
+import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
+import dev.ryanhcode.sable.api.sublevel.ticket.SubLevelLoadingTicketType;
+import dev.ryanhcode.sable.companion.math.BoundingBox3i;
+import dev.ryanhcode.sable.physics.impl.none.StaticPhysicsPipeline;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
+import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
+import dev.ryanhcode.sable.sublevel.system.ticket.PhysicsChunkTicketManager;
+import net.minecraft.core.SectionPos;
+import net.minecraft.server.level.DistanceManager;
+import net.minecraft.util.Unit;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
+import org.joml.Quaterniond;
+import org.joml.Vector3dc;
+import java.lang.reflect.Method;
 import dev.cerdavia.sableserverguard.aviation.SableLaserRayHelper;
 import dev.ryanhcode.sable.companion.math.Pose3d;
 import net.minecraft.core.Direction;
@@ -415,5 +434,186 @@ public final class AviationGameTests {
                 }
             }
         });
+    }
+
+    private static final class TestVelocityPipeline extends StaticPhysicsPipeline {
+        final Vector3d linear = new Vector3d();
+        final Vector3d angular = new Vector3d();
+
+        @Override
+        public Vector3d getLinearVelocity(PhysicsPipelineBody body, Vector3d dest) {
+            return dest.set(this.linear);
+        }
+
+        @Override
+        public Vector3d getAngularVelocity(PhysicsPipelineBody body, Vector3d dest) {
+            return dest.set(this.angular);
+        }
+
+        @Override
+        public void addLinearAndAngularVelocity(PhysicsPipelineBody body, Vector3dc deltaLin, Vector3dc deltaAng) {
+            this.linear.add(deltaLin);
+            this.angular.add(deltaAng);
+        }
+    }
+
+    private static ChunkPos findUnloadedChunk(ServerLevel level, int baseCx, int baseCz) {
+        ServerChunkCache src = level.getChunkSource();
+        for (int off = 0; off < 64; off++) {
+            int cx = baseCx + off * 3;
+            int cz = baseCz + off * 3;
+            if (src.getChunkNow(cx, cz) == null && src.getChunkNow(cx + 1, cz) == null) {
+                return new ChunkPos(cx, cz);
+            }
+        }
+        throw new AssertionError("Could not find unloaded chunk pair near " + baseCx + "," + baseCz);
+    }
+
+    @GameTest(template = "empty", batch = "sable_tickets", timeoutTicks = 40)
+    public static void sableInhabitAndAddTicketNeverSyncLoadUnloadedChunk(GameTestHelper helper) {
+        long waits = AviationCounters.TICKET_WAITS.total();
+        long blocked = AviationCounters.BLOCKED_TICKETS.total();
+        ServerLevel level = helper.getLevel();
+        ServerChunkCache chunkSource = level.getChunkSource();
+        ChunkPos far = findUnloadedChunk(level, 4200, 4200);
+
+        PhysicsChunkTicketManager mgr = new PhysicsChunkTicketManager();
+        DistanceManager dm = chunkSource.chunkMap.getDistanceManager();
+        UUID fakeSubLevelId = UUID.randomUUID();
+        long chunkLong = far.toLong();
+
+        try {
+            Method inhabit = PhysicsChunkTicketManager.class.getDeclaredMethod(
+                "inhabitChunk",
+                ServerLevel.class, DistanceManager.class, UUID.class, long.class, long.class, int.class, int.class
+            );
+            inhabit.setAccessible(true);
+            inhabit.invoke(mgr, level, dm, fakeSubLevelId, level.getGameTime(), chunkLong, far.x, far.z);
+
+            Method addTicket = PhysicsChunkTicketManager.class.getDeclaredMethod(
+                "addTicket",
+                Level.class, PhysicsPipeline.class, SectionPos.class, int.class, int.class, int.class, int.class, long.class
+            );
+            addTicket.setAccessible(true);
+            Object res = addTicket.invoke(
+                mgr, level, new StaticPhysicsPipeline(),
+                SectionPos.of(far.x, 4, far.z), far.x, 4, far.z,
+                level.getSectionIndexFromSectionY(4), level.getGameTime()
+            );
+
+            // Must NOT have synchronously generated/loaded the far chunk on main thread
+            if (chunkSource.getChunkNow(far.x, far.z) != null) {
+                helper.fail("Unloaded chunk " + far + " was synchronously loaded by inhabitChunk/addTicket!");
+                return;
+            }
+            if (res != null) {
+                helper.fail("Expected addTicket to return null for unready chunk, got " + res);
+                return;
+            }
+            if ((AviationCounters.TICKET_WAITS.total() - waits) < 1 || (AviationCounters.BLOCKED_TICKETS.total() - blocked) < 1) {
+                helper.fail("Expected async wait & blocked addTicket counters >= 1, got waits="
+                    + (AviationCounters.TICKET_WAITS.total() - waits) + " blockedAdd=" + (AviationCounters.BLOCKED_TICKETS.total() - blocked));
+                return;
+            }
+            // Async ticket MUST still have been registered in DistanceManager
+            Method dbgMethod = DistanceManager.class.getDeclaredMethod("getTicketDebugString", long.class);
+            dbgMethod.setAccessible(true);
+            String ticketDbg = String.valueOf(dbgMethod.invoke(dm, chunkLong));
+            if (!ticketDbg.contains("sable_sub_level_loaded")) {
+                helper.fail("Expected DistanceManager to receive async SUB_LEVEL_LOADED ticket for " + far
+                    + ", got debug=" + ticketDbg);
+                return;
+            }
+
+            // Clean up forced inhabited ticket via expireForcedInhabitedChunks(gameTime + 100)
+            Method expire = PhysicsChunkTicketManager.class.getDeclaredMethod(
+                "expireForcedInhabitedChunks", long.class, DistanceManager.class
+            );
+            expire.setAccessible(true);
+            expire.invoke(mgr, level.getGameTime() + 100L, dm);
+        } catch (Exception e) {
+            helper.fail("Reflection/invocation error: " + e);
+            return;
+        }
+
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", batch = "sable_tickets", timeoutTicks = 40)
+    public static void sableSoftBrakeDampensVelocityAtUnloadedChunkEdge(GameTestHelper helper) {
+        long brakes = AviationCounters.SOFT_BRAKES.total();
+        ServerLevel level = helper.getLevel();
+        ServerChunkCache chunkSource = level.getChunkSource();
+        ServerSubLevelContainer container = SubLevelContainer.getContainer(level);
+        SubLevelPhysicsSystem physicsSystem = SubLevelPhysicsSystem.get(level);
+        if (container == null || physicsSystem == null) {
+            helper.fail("Sable container or physicsSystem not initialized on ServerLevel");
+            return;
+        }
+
+        ChunkPos far = findUnloadedChunk(level, 4600, 4600);
+        double worldX = (far.x << 4) + 8.0;
+        double worldZ = (far.z << 4) + 8.0;
+
+        ServerSubLevel sl = (ServerSubLevel) container.allocateNewSubLevel(
+            new Pose3d(new Vector3d(worldX, 80.0, worldZ), new Quaterniond(), new Vector3d(), new Vector3d(1.0, 1.0, 1.0))
+        );
+        // Align rotationPoint to plotCenter so plotCenter maps exactly to (worldX, 80, worldZ) in world space
+        BlockPos plotCenter = sl.getPlot().getCenterBlock();
+        sl.logicalPose().rotationPoint().set(plotCenter.getX(), plotCenter.getY(), plotCenter.getZ());
+        sl.getPlot().setBoundingBox(new BoundingBox3i(
+            plotCenter.getX() - 2, plotCenter.getY() - 2, plotCenter.getZ() - 2,
+            plotCenter.getX() + 2, plotCenter.getY() + 2, plotCenter.getZ() + 2
+        ));
+        sl.updateBoundingBox();
+        container.addForceLoadTicket(sl, SubLevelLoadingTicketType.COMMAND_FORCED, Unit.INSTANCE);
+
+        try {
+            TestVelocityPipeline testPipe = new TestVelocityPipeline();
+            testPipe.linear.set(30.0, -2.0, 0.0);
+            testPipe.angular.set(0.0, 2.0, 0.0);
+
+            PhysicsChunkTicketManager isolatedMgr = new PhysicsChunkTicketManager();
+            isolatedMgr.update(level, container, physicsSystem, testPipe, 0.05);
+
+            // Chunk must NOT be synchronously loaded on the main thread
+            if (chunkSource.getChunkNow(far.x, far.z) != null) {
+                helper.fail("update() synchronously loaded far chunk " + far);
+                return;
+            }
+            if ((AviationCounters.SOFT_BRAKES.total() - brakes) < 1) {
+                var bb = sl.boundingBox();
+                helper.fail("Expected soft-brake to trigger at unloaded chunk edge, count=" + (AviationCounters.SOFT_BRAKES.total() - brakes)
+                    + " bbox=[" + bb.minX() + "," + bb.minZ() + ".." + bb.maxX() + "," + bb.maxZ() + "] far=" + far);
+                return;
+            }
+            if (testPipe.linear.length() > 3.5) {
+                helper.fail("Expected linear speed damped from ~30 m/s to <3.5 m/s in 1 tick, got " + testPipe.linear);
+                return;
+            }
+
+            // Second tick should dampen to near-zero hover
+            isolatedMgr.update(level, container, physicsSystem, testPipe, 0.05);
+            if (testPipe.linear.length() > 0.5) {
+                helper.fail("Expected linear speed damped to <0.5 m/s after 2 ticks, got " + testPipe.linear);
+                return;
+            }
+
+            // Expire tickets cleanly
+            Method expire = PhysicsChunkTicketManager.class.getDeclaredMethod(
+                "expireForcedInhabitedChunks", long.class, DistanceManager.class
+            );
+            expire.setAccessible(true);
+            expire.invoke(isolatedMgr, level.getGameTime() + 100L, chunkSource.chunkMap.getDistanceManager());
+        } catch (Exception e) {
+            helper.fail("Soft-brake test threw: " + e);
+            return;
+        } finally {
+            container.removeForceLoadTicket(sl, SubLevelLoadingTicketType.COMMAND_FORCED, Unit.INSTANCE);
+            container.removeSubLevel(sl, SubLevelRemovalReason.values()[0]);
+            container.processSubLevelRemovals();
+        }
+
+        helper.succeed();
     }
 }
