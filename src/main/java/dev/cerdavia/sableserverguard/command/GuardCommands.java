@@ -7,6 +7,7 @@ import dev.cerdavia.sableserverguard.SableServerGuard;
 import dev.cerdavia.sableserverguard.access.PhysicsFrozenSubLevelAccess;
 import dev.cerdavia.sableserverguard.config.ConfigManager;
 import dev.cerdavia.sableserverguard.config.SableGuardConfig;
+import dev.cerdavia.sableserverguard.diagnostics.AviationCounters;
 import dev.cerdavia.sableserverguard.diagnostics.GuardDiagnostics;
 import dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadGuard;
 import dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadPolicy;
@@ -63,6 +64,7 @@ public final class GuardCommands {
     private static int showStatus(final CommandSourceStack source) {
         final SableGuardConfig cfg = ConfigManager.get();
         final GuardDiagnostics.Snapshot snap = GuardDiagnostics.snapshot();
+        source.sendSuccess(() -> Component.literal(AviationCounters.status()), false);
 
         source.sendSuccess(() -> Component.literal(String.format(
                 "[SableServerGuard %s] SableBetterTPS=%s | 配置文件=%s",

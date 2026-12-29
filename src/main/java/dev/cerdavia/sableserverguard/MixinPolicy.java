@@ -114,6 +114,9 @@ public final class MixinPolicy {
             final boolean artOfForgingPresent,
             final boolean rapierPresent
     ) {
+        if (mixinClassName.startsWith(MIXIN_PACKAGE + "aviation.")) {
+            return simulatedPresent && createPresent;
+        }
         if (RAPIER_ONLY_MIXINS.contains(mixinClassName) && !rapierPresent) {
             return false;
         }

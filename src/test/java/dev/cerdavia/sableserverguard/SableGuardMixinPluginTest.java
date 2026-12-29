@@ -7,6 +7,15 @@ import dev.cerdavia.sableserverguard.config.SableGuardConfig;
 import org.junit.jupiter.api.Test;
 
 final class SableGuardMixinPluginTest {
+    @Test
+    void aviationRequiresBothOptionalMods() {
+        var cfg = SableGuardConfig.defaults();
+        String engine = MixinPolicy.MIXIN_PACKAGE + "aviation.SimulatedPortableEngineMixin";
+        assertTrue(MixinPolicy.shouldApply(engine, cfg, false, true, true, false, false));
+        assertFalse(MixinPolicy.shouldApply(engine, cfg, false, false, true, false, false));
+        assertFalse(MixinPolicy.shouldApply(engine, cfg, false, true, false, false, false));
+    }
+
     private static final String LEVEL_PLOT = MixinPolicy.LIFECYCLE_PREFIX + "LevelPlotGuardMixin";
     private static final String BOUND_BE = MixinPolicy.LIFECYCLE_PREFIX + "BoundTickingBlockEntityGuardMixin";
     private static final String SERVER_SUB = MixinPolicy.LIFECYCLE_PREFIX + "ServerSubLevelGuardMixin";

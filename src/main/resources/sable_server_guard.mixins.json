@@ -30,6 +30,8 @@
     "item.SubLevelEntityCollisionItemGuardMixin",
     "collision.SubLevelCollisionEntryGuardMixin",
     "collision.SubLevelCollisionPruneMixin",
+    "aviation.SimulatedRedstoneMagnetParticleGuardMixin",
+    "aviation.SimulatedPortableEngineMixin",
     "optional.DragonMistEffectGuardMixin"
   ],
   "injectors": {

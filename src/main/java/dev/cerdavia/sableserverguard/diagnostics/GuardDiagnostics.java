@@ -288,6 +288,7 @@ public final class GuardDiagnostics {
     }
 
     public static void reset() {
+        AviationCounters.resetAll();
         synchronized (WARN_LOCK) {
             WARN_COUNTS.clear();
         }
