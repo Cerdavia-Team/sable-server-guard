@@ -2,7 +2,7 @@
 
 All notable changes to **Sable Server Guard** are documented in this file.
 
-## [1.3.0] - Unreleased
+## [1.3.0] - 2026-12-29
 
 - Move seven server hooks from Cerdavia Perf Hotfix into Guard, with per-hook fallback for old installations.
 - Guard asynchronous Sable ticket requests and damp motion near missing chunks.
