@@ -18,6 +18,7 @@ final class ConfigManagerTest {
         assertTrue(Files.exists(path));
         assertEquals(SableGuardConfig.defaults(), first);
         assertTrue(first.chunkLeakGuardEnabled());
+        assertTrue(first.aviationGuardsEnabled());
         assertTrue(first.softAltitudeCeilingEnabled());
         assertEquals(SableGuardConfig.DEFAULT_SOFT_ALTITUDE_CEILING_Y, first.softAltitudeCeilingY());
         assertTrue(first.zeroBoundsGuardEnabled());
@@ -76,6 +77,7 @@ final class ConfigManagerTest {
         final String written = Files.readString(path);
         assertTrue(written.contains("[physicsWatchdog]"));
         assertTrue(written.contains("[chunkLeakGuard]"));
+        assertTrue(written.contains("[aviationGuards]"));
         assertTrue(written.contains("[collisionGuard]"));
         assertTrue(written.contains("[optionalGuards]"));
     }

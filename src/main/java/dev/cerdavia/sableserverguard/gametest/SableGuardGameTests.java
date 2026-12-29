@@ -1194,7 +1194,7 @@ public final class SableGuardGameTests {
                 true, true, false, SableGuardConfig.DEFAULT_VOID_FREEZE_DEPTH,
                 true, true, SableGuardConfig.DEFAULT_SOFT_ALTITUDE_CEILING_Y, true, true,
                 true, 10.0D, 15.0D, 5, 20.0D, true, 40, 4,
-                true, true, true, true,
+                true, previous.aviationGuardsEnabled(), true, true, true,
                 true, true, SableGuardConfig.DEFAULT_MAX_MOTION_SPEED, true,
                 SableGuardConfig.DEFAULT_MAX_LOCAL_BLOCK_SCAN_VOLUME, false,
                 false, false, SableGuardConfig.DEFAULT_MAX_AREA_EFFECT_CLOUDS_PER_CHUNK,

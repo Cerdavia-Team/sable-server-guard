@@ -91,13 +91,16 @@ public final class SableGuardMixinPlugin implements IMixinConfigPlugin {
     // During a rolling upgrade, defer each individual hook to the old owner.
     // Check the actual class file rather than assuming all releases moved every hook.
     private static boolean legacyOwnerPresent(String mixin) {
-        if (!mixin.startsWith(MixinPolicy.MIXIN_PACKAGE + "aviation.")) return false;
-        final LoadingModList list = LoadingModList.get();
-        final var legacy = list == null ? null : list.getModFileById("cerdavia_perf_hotfix");
-        if (legacy == null) return false;
-        String simpleName = mixin.substring(mixin.lastIndexOf('.') + 1);
-        return java.nio.file.Files.isRegularFile(legacy.getFile().findResource(
-                "dev/serverproject/cerdaviaperf/mixin/" + simpleName + ".class"));
+        if (!mixin.startsWith(MixinPolicy.AVIATION_PREFIX)) return false;
+        try {
+            final LoadingModList list = LoadingModList.get();
+            final var legacy = list == null ? null : list.getModFileById("cerdavia_perf_hotfix");
+            if (legacy == null) return false;
+            return java.nio.file.Files.isRegularFile(legacy.getFile().findResource(MixinPolicy.legacyResource(mixin)));
+        } catch (final Throwable error) {
+            LOGGER.warn("Could not check legacy ownership for {}, using Guard policy", mixin, error);
+            return false;
+        }
     }
 
     private static boolean detectModOrClass(final String modId, final String classResource) {

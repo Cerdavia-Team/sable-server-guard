@@ -64,7 +64,6 @@ public final class GuardCommands {
     private static int showStatus(final CommandSourceStack source) {
         final SableGuardConfig cfg = ConfigManager.get();
         final GuardDiagnostics.Snapshot snap = GuardDiagnostics.snapshot();
-        source.sendSuccess(() -> Component.literal(AviationCounters.status()), false);
 
         source.sendSuccess(() -> Component.literal(String.format(
                 "[SableServerGuard %s] SableBetterTPS=%s | 配置文件=%s",
@@ -102,6 +101,9 @@ public final class GuardCommands {
                 cfg.maxLocalBlockScanVolume(),
                 cfg.skipPrimedTntSubLevelCollision()
         )), false);
+
+        source.sendSuccess(() -> Component.literal("  aviationGuards=" + cfg.aviationGuardsEnabled()
+                + " | " + AviationCounters.status()), false);
 
         source.sendSuccess(() -> Component.literal(String.format(
                 "  可选非Sable防护(optionalGuards): dragonMist=%s | aecChunkCap=%s (cap=%d)",

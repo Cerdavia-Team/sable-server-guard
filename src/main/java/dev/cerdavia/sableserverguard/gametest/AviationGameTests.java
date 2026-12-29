@@ -39,6 +39,8 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.neoforged.neoforge.gametest.GameTestHolder;
@@ -87,6 +89,18 @@ public final class AviationGameTests {
         helper.assertTrue(AviationCounters.ENGINE_SKIPS.total() - before >= 5, "Repeated engine rebuild");
         helper.assertTrue(Math.abs((Float) type.getMethod("getGeneratedSpeed").invoke(engine)) >= 63f,
                 "Superheated engine lost speed");
+
+        // Refuel inside tick so the HEAD capture sees hot, but the engine never stops burning.
+        Object inventory = type.getField("inventory").get(engine);
+        Object slot = inventory.getClass().getField("slot").get(inventory);
+        slot.getClass().getMethod("setStack", ItemStack.class).invoke(slot, new ItemStack(Items.COAL));
+        type.getMethod("setCurrentBurnTime", int.class).invoke(engine, 1);
+        float hotSpeed = Math.abs((Float) type.getMethod("getSpeed").invoke(engine));
+        type.getMethod("tick").invoke(engine);
+        helper.assertTrue(!(Boolean) type.getMethod("isSuperHeated").invoke(engine)
+                && (Integer) type.getMethod("getCurrentBurnTime").invoke(engine) > 0, "Expected regular fuel");
+        float speed = Math.abs((Float) type.getMethod("getSpeed").invoke(engine));
+        helper.assertTrue(speed > 0 && speed * 2 == hotSpeed, "Exiting superheat did not halve network speed");
         helper.succeed();
     }
 
