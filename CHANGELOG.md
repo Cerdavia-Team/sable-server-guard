@@ -2,6 +2,13 @@
 
 All notable changes to **Sable Server Guard** are documented in this file.
 
+## [1.3.0] - Unreleased
+
+- Move seven server hooks from Cerdavia Perf Hotfix into Guard, with per-hook fallback for old installations.
+- Guard asynchronous Sable ticket requests and damp motion near missing chunks.
+- Add optional Simulated magnet, portable engine, rope, laser and ExtraKinetics fixes using string targets.
+- Add eight server GameTests. Compile and unit-test with public Maven dependencies only. Full integration tests use Sable 2.0.6, Create 6.0.10 and Create Aeronautics bundled 1.3.0 at runtime.
+
 ## [1.2.9] - 2026-12-28
 
 ### Added

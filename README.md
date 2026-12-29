@@ -4,6 +4,8 @@ English | [简体中文](README_zh.md)
 
 A **server-side only** stability, crash-guard, collision-pruning, and chunk-leak protection mod for **Sable (2.0.3 – 2.0.x)** and **Create: Aeronautics / Simulated** on **Minecraft 1.21.1 / NeoForge**.
 
+**1.3.0 development build** adds asynchronous physics tickets and soft braking at unloaded chunk edges under `chunkLeakGuard.enabled`. With both Create and Simulated present it also guards magnet particles, engine heat transitions, rope endpoints, projected laser rays and ExtraKinetics neighbor reads. See `/sableguard status` for counters. Upgrade Guard first when running legacy Perf. Guard defers hooks still supplied by that build.
+
 > **Maintenance Policy**: Maintained alongside the **Cerdavia** production server (`https://www.mcpsa.cn`) and provided **as-is** under **GNU GPL-3.0**. Only **NeoForge 1.21.1 + Sable 2.0.3 – 2.0.x** is targeted; ports to other mod loaders or Minecraft versions are not promised.
 
 ---
