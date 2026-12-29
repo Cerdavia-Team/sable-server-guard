@@ -11,10 +11,14 @@ final class SableGuardMixinPluginTest {
     private static final String BOUND_BE = MixinPolicy.LIFECYCLE_PREFIX + "BoundTickingBlockEntityGuardMixin";
     private static final String SERVER_SUB = MixinPolicy.LIFECYCLE_PREFIX + "ServerSubLevelGuardMixin";
     private static final String HEATMAP = MixinPolicy.LIFECYCLE_PREFIX + "SubLevelHeatMapManagerGuardMixin";
+    private static final String ASSEMBLY_HELPER = MixinPolicy.LIFECYCLE_PREFIX + "SubLevelAssemblyHelperGuardMixin";
+    private static final String PHYSICS_TICKETS = MixinPolicy.LIFECYCLE_PREFIX + "PhysicsChunkTicketManagerGuardMixin";
     private static final String CONTAINER = MixinPolicy.LIFECYCLE_PREFIX + "SubLevelContainerGuardMixin";
     private static final String SERVER_CONTAINER = MixinPolicy.LIFECYCLE_PREFIX + "ServerSubLevelContainerGuardMixin";
     private static final String HOLDING_MAP = MixinPolicy.LIFECYCLE_PREFIX + "SubLevelHoldingChunkMapGuardMixin";
     private static final String RIGID_BODY = MixinPolicy.LIFECYCLE_PREFIX + "RigidBodyHandleGuardMixin";
+    private static final String RAPIER_PIPELINE = MixinPolicy.LIFECYCLE_PREFIX + "RapierPhysicsPipelineGuardMixin";
+    private static final String RAPIER_ROPE = MixinPolicy.LIFECYCLE_PREFIX + "RapierRopeHandleGuardMixin";
     private static final String COMPANION = MixinPolicy.LIFECYCLE_PREFIX + "ActiveSableCompanionGuardMixin";
     private static final String PLUNGER = MixinPolicy.LIFECYCLE_PREFIX + "LaunchedPlungerEntityGuardMixin";
     private static final String LODESTONE_CHUNK = MixinPolicy.CHUNK_PREFIX + "SimulatedLodestoneChunkGuardMixin";
@@ -31,6 +35,7 @@ final class SableGuardMixinPluginTest {
         final SableGuardConfig cfg = SableGuardConfig.defaults();
         for (final String mixin : new String[]{
                 LEVEL_PLOT, BOUND_BE, SERVER_SUB, HEATMAP,
+                ASSEMBLY_HELPER, PHYSICS_TICKETS,
                 CONTAINER, SERVER_CONTAINER, HOLDING_MAP,
                 RIGID_BODY, COMPANION, PLUNGER,
                 LODESTONE_CHUNK, CREATE_CONTRAPTION_CHUNK, AERO_PROPELLER_CHUNK,
@@ -53,6 +58,10 @@ final class SableGuardMixinPluginTest {
         assertFalse(MixinPolicy.shouldApply(AERO_PROPELLER_CHUNK, cfg, false, true, true, false, true),
                 "Aeronautics propeller chunk guard must skip cleanly when aeronautics is absent");
         assertTrue(MixinPolicy.shouldApply(RIGID_BODY, cfg, false, false, false, false, false));
+        assertTrue(MixinPolicy.shouldApply(RAPIER_PIPELINE, cfg, false, false, false, false, false, true));
+        assertFalse(MixinPolicy.shouldApply(RAPIER_PIPELINE, cfg, false, false, false, false, false, false));
+        assertTrue(MixinPolicy.shouldApply(RAPIER_ROPE, cfg, false, false, false, false, false, true));
+        assertFalse(MixinPolicy.shouldApply(RAPIER_ROPE, cfg, false, false, false, false, false, false));
         assertTrue(MixinPolicy.shouldApply(COMPANION, cfg, false, false, false, false, false));
     }
 
@@ -85,6 +94,8 @@ final class SableGuardMixinPluginTest {
         assertTrue(MixinPolicy.shouldApply(BOUND_BE, cfg, true));
         assertTrue(MixinPolicy.shouldApply(SERVER_SUB, cfg, true));
         assertTrue(MixinPolicy.shouldApply(HEATMAP, cfg, true));
+        assertTrue(MixinPolicy.shouldApply(ASSEMBLY_HELPER, cfg, true));
+        assertTrue(MixinPolicy.shouldApply(PHYSICS_TICKETS, cfg, true));
         assertTrue(MixinPolicy.shouldApply(RIGID_BODY, cfg, true));
         assertTrue(MixinPolicy.shouldApply(COMPANION, cfg, true));
         assertTrue(MixinPolicy.shouldApply(PLUNGER, cfg, true, true));

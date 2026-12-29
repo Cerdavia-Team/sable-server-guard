@@ -1,7 +1,9 @@
 package dev.cerdavia.sableserverguard.mixin.lifecycle;
 
 import dev.cerdavia.sableserverguard.config.ConfigManager;
+import dev.cerdavia.sableserverguard.diagnostics.GuardDiagnostics;
 import dev.cerdavia.sableserverguard.lifecycle.HoldingThrashGuard;
+import dev.cerdavia.sableserverguard.lifecycle.SubLevelBoundsHelper;
 import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.storage.HoldingSubLevel;
@@ -33,12 +35,30 @@ public abstract class SubLevelHoldingChunkMapGuardMixin {
         this.container.processSubLevelRemovals();
     }
 
-    @Inject(method = "moveToUnloaded", at = @At("HEAD"), require = 1)
+    @Inject(method = "moveToUnloaded", at = @At("HEAD"), cancellable = true, require = 1)
     private void sableGuard$trackRapidUnloadThrashing(
             final ServerSubLevel subLevel,
             final ChunkPos chunkPos,
             final CallbackInfo ci
     ) {
+        if (subLevel != null && !subLevel.isRemoved()
+                && ConfigManager.get().isZeroBoundsGuardActive()
+                && SubLevelBoundsHelper.isZeroBounds(subLevel.boundingBox())
+                && SubLevelBoundsHelper.syncBoundsIfValid(subLevel)) {
+            GuardDiagnostics.recordZeroBoundsRepair();
+            if (chunkPos != null && !SubLevelBoundsHelper.boundsOverlapExpandedChunk(subLevel.boundingBox(), chunkPos)) {
+                GuardDiagnostics.recordBogusUnloadBlock();
+                GuardDiagnostics.warnLimited(
+                        "bogus-zero-unload:" + subLevel.getUniqueId(),
+                        "Blocked bogus moveToUnloaded of SubLevel {} into chunk {} after repairing zero boundingBox to {}",
+                        subLevel.getUniqueId(),
+                        chunkPos,
+                        subLevel.boundingBox()
+                );
+                ci.cancel();
+                return;
+            }
+        }
         if (subLevel != null && this.level != null && ConfigManager.get().isHoldingThrashBackoffActive()) {
             HoldingThrashGuard.recordUnload(subLevel.getUniqueId(), this.level.getGameTime());
         }

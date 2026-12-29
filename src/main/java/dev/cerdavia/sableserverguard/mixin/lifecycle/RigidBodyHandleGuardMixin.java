@@ -1,8 +1,12 @@
 package dev.cerdavia.sableserverguard.mixin.lifecycle;
 
+import dev.cerdavia.sableserverguard.access.VoidFrozenSubLevelAccess;
+import dev.cerdavia.sableserverguard.config.ConfigManager;
+import dev.cerdavia.sableserverguard.diagnostics.GuardDiagnostics;
 import dev.ryanhcode.sable.api.physics.PhysicsPipelineBody;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
-import dev.cerdavia.sableserverguard.diagnostics.GuardDiagnostics;
+import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaterniondc;
 import org.joml.Vector3d;
@@ -18,11 +22,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
  * Guards every pipeline-calling method on {@link RigidBodyHandle} against removed physics bodies.
- * <p>
- * In Sable 2.0.3, {@code RapierPhysicsPipeline.assertBodyValid} throws an uncaught
- * {@code RuntimeException("Body has been removed")} whenever any caller queries velocity or applies
- * impulses/teleport to a handle whose underlying {@link PhysicsPipelineBody} was already marked removed
- * earlier in the same tick before {@code processSubLevelRemovals()} drains it.
  */
 @Mixin(value = RigidBodyHandle.class, priority = 1100, remap = false)
 public abstract class RigidBodyHandleGuardMixin {
@@ -31,7 +30,7 @@ public abstract class RigidBodyHandleGuardMixin {
     @Shadow public abstract boolean isValid();
 
     @Unique
-    private boolean sableGuard$isRemovedBody(final String op) {
+    private boolean sableGuard$isBlockedBody(final String op) {
         if (this.body != null && this.isValid()) {
             return false;
         }
@@ -52,7 +51,7 @@ public abstract class RigidBodyHandleGuardMixin {
             require = 1
     )
     private void sableGuard$guardGetLinearVelocity(final CallbackInfoReturnable<Vector3dc> cir) {
-        if (this.sableGuard$isRemovedBody("getLinearVelocity")) {
+        if (this.sableGuard$isBlockedBody("getLinearVelocity")) {
             cir.setReturnValue(new Vector3d());
         }
     }
@@ -64,7 +63,7 @@ public abstract class RigidBodyHandleGuardMixin {
             require = 1
     )
     private void sableGuard$guardGetLinearVelocityDest(final Vector3d dest, final CallbackInfoReturnable<Vector3d> cir) {
-        if (this.sableGuard$isRemovedBody("getLinearVelocity(dest)")) {
+        if (this.sableGuard$isBlockedBody("getLinearVelocity(dest)")) {
             cir.setReturnValue(dest != null ? dest.zero() : new Vector3d());
         }
     }
@@ -76,7 +75,7 @@ public abstract class RigidBodyHandleGuardMixin {
             require = 1
     )
     private void sableGuard$guardGetAngularVelocity(final CallbackInfoReturnable<Vector3dc> cir) {
-        if (this.sableGuard$isRemovedBody("getAngularVelocity")) {
+        if (this.sableGuard$isBlockedBody("getAngularVelocity")) {
             cir.setReturnValue(new Vector3d());
         }
     }
@@ -88,7 +87,7 @@ public abstract class RigidBodyHandleGuardMixin {
             require = 1
     )
     private void sableGuard$guardGetAngularVelocityDest(final Vector3d dest, final CallbackInfoReturnable<Vector3d> cir) {
-        if (this.sableGuard$isRemovedBody("getAngularVelocity(dest)")) {
+        if (this.sableGuard$isBlockedBody("getAngularVelocity(dest)")) {
             cir.setReturnValue(dest != null ? dest.zero() : new Vector3d());
         }
     }
@@ -100,7 +99,7 @@ public abstract class RigidBodyHandleGuardMixin {
             require = 1
     )
     private void sableGuard$guardApplyImpulseJoml(final Vector3dc pos, final Vector3dc impulse, final CallbackInfo ci) {
-        if (this.sableGuard$isRemovedBody("applyImpulseAtPoint")) {
+        if (this.sableGuard$isBlockedBody("applyImpulseAtPoint")) {
             ci.cancel();
         }
     }
@@ -112,7 +111,7 @@ public abstract class RigidBodyHandleGuardMixin {
             require = 1
     )
     private void sableGuard$guardApplyImpulseVec3(final Vec3 pos, final Vec3 impulse, final CallbackInfo ci) {
-        if (this.sableGuard$isRemovedBody("applyImpulseAtPoint(Vec3)")) {
+        if (this.sableGuard$isBlockedBody("applyImpulseAtPoint(Vec3)")) {
             ci.cancel();
         }
     }
@@ -129,7 +128,7 @@ public abstract class RigidBodyHandleGuardMixin {
             final boolean wakeUp,
             final CallbackInfo ci
     ) {
-        if (this.sableGuard$isRemovedBody("applyLinearAndAngularImpulse")) {
+        if (this.sableGuard$isBlockedBody("applyLinearAndAngularImpulse")) {
             ci.cancel();
         }
     }
@@ -145,7 +144,7 @@ public abstract class RigidBodyHandleGuardMixin {
             final Vector3dc angular,
             final CallbackInfo ci
     ) {
-        if (this.sableGuard$isRemovedBody("addLinearAndAngularVelocity")) {
+        if (this.sableGuard$isBlockedBody("addLinearAndAngularVelocity")) {
             ci.cancel();
         }
     }
@@ -157,8 +156,20 @@ public abstract class RigidBodyHandleGuardMixin {
             require = 1
     )
     private void sableGuard$guardTeleport(final Vector3dc pos, final Quaterniondc rot, final CallbackInfo ci) {
-        if (this.sableGuard$isRemovedBody("teleport")) {
+        if (this.sableGuard$isBlockedBody("teleport")) {
             ci.cancel();
+            return;
+        }
+        if (this.body instanceof ServerSubLevel sl && sl instanceof VoidFrozenSubLevelAccess vf && vf.sableGuard$isVoidFrozen()) {
+            if (pos != null) {
+                final ServerLevel level = sl.getLevel();
+                final double freezeThresholdY = level != null
+                        ? level.getMinBuildHeight() - ConfigManager.get().voidFreezeDepthBelowMinY()
+                        : Double.NEGATIVE_INFINITY;
+                if (pos.y() >= freezeThresholdY) {
+                    vf.sableGuard$setVoidFrozen(false);
+                }
+            }
         }
     }
 }

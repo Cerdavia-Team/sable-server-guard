@@ -36,6 +36,17 @@ public final class GuardDiagnostics {
     private static final LongAdder VOID_SUB_LEVEL_FREEZES = new LongAdder();
     private static final LongAdder HOLDING_THRASH_BACKOFFS = new LongAdder();
     private static final LongAdder HOLDING_THRASH_SKIPS = new LongAdder();
+    private static final LongAdder ALTITUDE_CEILING_CLAMPS = new LongAdder();
+    private static final LongAdder ASSEMBLED_BOUNDS_SYNCS = new LongAdder();
+    private static final LongAdder ZERO_BOUNDS_REPAIRS = new LongAdder();
+    private static final LongAdder BOGUS_UNLOAD_BLOCKS = new LongAdder();
+    private static final LongAdder DSYNC_STRIPPED = new LongAdder();
+    private static final LongAdder ZOMBIE_PLUNGERS_PRUNED = new LongAdder();
+    private static final LongAdder PHYSICS_WATCHDOG_ALERTS = new LongAdder();
+    private static final LongAdder PHYSICS_SUBSTEP_DROPS = new LongAdder();
+    private static final LongAdder PHYSICS_STEP_SKIPS = new LongAdder();
+    private static final LongAdder PHYSICS_SOFT_FREEZES = new LongAdder();
+    private static final LongAdder PHYSICS_SUBSTEP_CAPS = new LongAdder();
 
     // Collision guard circuit-breaker counters (cold anomaly paths, always tracked)
     private static final LongAdder COLLISION_NON_FINITE_TRIPS = new LongAdder();
@@ -146,6 +157,52 @@ public final class GuardDiagnostics {
         HOLDING_THRASH_SKIPS.increment();
     }
 
+    public static void recordAltitudeCeilingClamp() {
+        ALTITUDE_CEILING_CLAMPS.increment();
+    }
+
+    public static void recordAssembledBoundsSync() {
+        ASSEMBLED_BOUNDS_SYNCS.increment();
+    }
+
+    public static void recordZeroBoundsRepair() {
+        ZERO_BOUNDS_REPAIRS.increment();
+    }
+
+    public static void recordBogusUnloadBlock() {
+        BOGUS_UNLOAD_BLOCKS.increment();
+    }
+
+    public static void recordDsyncStripped() {
+        DSYNC_STRIPPED.increment();
+    }
+
+    public static void recordZombiePlungersPruned(final long count) {
+        if (count > 0L) {
+            ZOMBIE_PLUNGERS_PRUNED.add(count);
+        }
+    }
+
+    public static void recordPhysicsWatchdogAlert() {
+        PHYSICS_WATCHDOG_ALERTS.increment();
+    }
+
+    public static void recordPhysicsSubstepDrop() {
+        PHYSICS_SUBSTEP_DROPS.increment();
+    }
+
+    public static void recordPhysicsStepSkip() {
+        PHYSICS_STEP_SKIPS.increment();
+    }
+
+    public static void recordPhysicsSoftFreeze() {
+        PHYSICS_SOFT_FREEZES.increment();
+    }
+
+    public static void recordPhysicsSubstepCap() {
+        PHYSICS_SUBSTEP_CAPS.increment();
+    }
+
     public static void recordCollisionNonFiniteTrip() {
         COLLISION_NON_FINITE_TRIPS.increment();
     }
@@ -208,6 +265,17 @@ public final class GuardDiagnostics {
                 VOID_SUB_LEVEL_FREEZES.sum(),
                 HOLDING_THRASH_BACKOFFS.sum(),
                 HOLDING_THRASH_SKIPS.sum(),
+                ALTITUDE_CEILING_CLAMPS.sum(),
+                ASSEMBLED_BOUNDS_SYNCS.sum(),
+                ZERO_BOUNDS_REPAIRS.sum(),
+                BOGUS_UNLOAD_BLOCKS.sum(),
+                DSYNC_STRIPPED.sum(),
+                ZOMBIE_PLUNGERS_PRUNED.sum(),
+                PHYSICS_WATCHDOG_ALERTS.sum(),
+                PHYSICS_SUBSTEP_DROPS.sum(),
+                PHYSICS_STEP_SKIPS.sum(),
+                PHYSICS_SOFT_FREEZES.sum(),
+                PHYSICS_SUBSTEP_CAPS.sum(),
                 COLLISION_NON_FINITE_TRIPS.sum(),
                 COLLISION_SPEED_LIMIT_TRIPS.sum(),
                 COLLISION_VOLUME_CAP_TRIPS.sum(),
@@ -235,6 +303,17 @@ public final class GuardDiagnostics {
         VOID_SUB_LEVEL_FREEZES.reset();
         HOLDING_THRASH_BACKOFFS.reset();
         HOLDING_THRASH_SKIPS.reset();
+        ALTITUDE_CEILING_CLAMPS.reset();
+        ASSEMBLED_BOUNDS_SYNCS.reset();
+        ZERO_BOUNDS_REPAIRS.reset();
+        BOGUS_UNLOAD_BLOCKS.reset();
+        DSYNC_STRIPPED.reset();
+        ZOMBIE_PLUNGERS_PRUNED.reset();
+        PHYSICS_WATCHDOG_ALERTS.reset();
+        PHYSICS_SUBSTEP_DROPS.reset();
+        PHYSICS_STEP_SKIPS.reset();
+        PHYSICS_SOFT_FREEZES.reset();
+        PHYSICS_SUBSTEP_CAPS.reset();
         COLLISION_NON_FINITE_TRIPS.reset();
         COLLISION_SPEED_LIMIT_TRIPS.reset();
         COLLISION_VOLUME_CAP_TRIPS.reset();
@@ -260,6 +339,17 @@ public final class GuardDiagnostics {
             long voidSubLevelFreezes,
             long holdingThrashBackoffs,
             long holdingThrashSkips,
+            long altitudeCeilingClamps,
+            long assembledBoundsSyncs,
+            long zeroBoundsRepairs,
+            long bogusUnloadBlocks,
+            long dsyncStripped,
+            long zombiePlungersPruned,
+            long physicsWatchdogAlerts,
+            long physicsSubstepDrops,
+            long physicsStepSkips,
+            long physicsSoftFreezes,
+            long physicsSubstepCaps,
             long collisionNonFiniteTrips,
             long collisionSpeedLimitTrips,
             long collisionVolumeCapTrips,

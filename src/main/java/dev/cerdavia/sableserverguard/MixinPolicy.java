@@ -23,6 +23,7 @@ public final class MixinPolicy {
 
     private static final Set<String> SIMULATED_ONLY_MIXINS = Set.of(
             LIFECYCLE_PREFIX + "LaunchedPlungerEntityGuardMixin",
+            LIFECYCLE_PREFIX + "LaunchedPlungerServerHandlerGuardMixin",
             CHUNK_PREFIX + "SimulatedLodestoneChunkGuardMixin"
     );
 
@@ -36,6 +37,11 @@ public final class MixinPolicy {
 
     private static final Set<String> ART_OF_FORGING_ONLY_MIXINS = Set.of(
             OPTIONAL_PREFIX + "DragonMistEffectGuardMixin"
+    );
+
+    private static final Set<String> RAPIER_ONLY_MIXINS = Set.of(
+            LIFECYCLE_PREFIX + "RapierPhysicsPipelineGuardMixin",
+            LIFECYCLE_PREFIX + "RapierRopeHandleGuardMixin"
     );
 
     private MixinPolicy() {
@@ -86,6 +92,31 @@ public final class MixinPolicy {
             final boolean aeronauticsPresent,
             final boolean artOfForgingPresent
     ) {
+        return shouldApply(
+                mixinClassName,
+                config,
+                sableBetterTpsPresent,
+                simulatedPresent,
+                createPresent,
+                aeronauticsPresent,
+                artOfForgingPresent,
+                true
+        );
+    }
+
+    public static boolean shouldApply(
+            final String mixinClassName,
+            final SableGuardConfig config,
+            final boolean sableBetterTpsPresent,
+            final boolean simulatedPresent,
+            final boolean createPresent,
+            final boolean aeronauticsPresent,
+            final boolean artOfForgingPresent,
+            final boolean rapierPresent
+    ) {
+        if (RAPIER_ONLY_MIXINS.contains(mixinClassName) && !rapierPresent) {
+            return false;
+        }
         if (SIMULATED_ONLY_MIXINS.contains(mixinClassName) && !simulatedPresent) {
             return false;
         }

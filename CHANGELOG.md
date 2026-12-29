@@ -2,6 +2,36 @@
 
 All notable changes to **Sable Server Guard** are documented in this file.
 
+## [1.2.9] - 2026-12-28
+
+### Added
+- **Real-time Sable physics overload watchdog (`[physicsWatchdog]`, `PhysicsOverloadGuard`, `PhysicsOverloadPolicy`, `PhysicsFrozenSubLevelAccess`)**:
+  - Measures per-dimension `Rapier3D.step` wall-clock EMA in `SubLevelPhysicsSystemGuardMixin`, truncates runaway single substeps exceeding `singleSubstepCapMs` (default `25.0 ms`), and applies progressive non-destructive mitigation: Tier 1 (`alertMs = 12.0 ms`, `sustainTicks = 40`) drops substeps to `1` and alerts OPs + nearby players; Tier 2 (`protectMs = 18.0 ms`) softly freezes top colliding/wedged suspect sub-levels (velocity zero + force/wake suppression without ever calling `pipeline.remove`) and halves step rate; Tier 3 caps step divisor up to `maxStepDivisor` (`4`), automatically recovering once load subsides.
+  - Reuses `Rapier3D.clearCollisions` arrays in `RapierPhysicsPipelineGuardMixin` for zero extra JNI overhead when scoring suspect sub-levels.
+  - Added `/sableguard physics`, `/sableguard freeze <uuidPrefix>`, and `/sableguard unfreeze <uuidPrefix|all>` commands plus watchdog counters in `/sableguard status`.
+- **Maven build cleanup**: Switched `sable-sable_rapier` compile dependency to RyanHCode's public Maven (`dev.ryanhcode.sable:sable-sable_rapier-1.21.1:2.0.6`) and gitignored local `compile_libs/`.
+
+## [1.2.8] - 2026-12-27
+
+### Fixed
+- **Stripped hardcoded `StandardOpenOption.DSYNC`/`SYNC` in `SubLevelStorageFile` (`SubLevelStorageFileNoDsyncMixin`)**: Eliminates 2.7–5.0 s main-thread save/unload stalls on shared storage when `sync-chunk-writes=false` (configurable via `stripHardcodedDsync = true`).
+- **Auto-pruned zombie plungers in `LaunchedPlungerServerHandler` (`LaunchedPlungerServerHandlerGuardMixin`)**: Removes already-discarded plunger entries before `physicsTickAllPlungers`, stopping hundreds of thousands of dead-entity guard hits and log spam.
+
+## [1.2.7] - 2026-12-20
+
+### Added & Fixed
+- **Non-destructive soft altitude ceiling (`BoundsSyncGuard`, `ServerSubLevelGuardMixin`)**: Gently arrests upward velocity and restores sub-levels above `softAltitudeCeilingY` (default `768.0`, configurable via `softAltitudeCeilingEnabled`), replacing destructive hard deletion at low heights.
+- **Zero-bounds assembly/split guard (`SubLevelAssemblyHelperGuardMixin`, `PhysicsChunkTicketManagerGuardMixin`, `SubLevelBoundsHelper`)**: Immediately synchronizes bounding boxes on newly assembled or heat-map split sub-levels and repairs uninitialized `(0,0,0..0,0,0)` bounds prior to `PhysicsChunkTicketManager.update`, preventing instant mis-unloads into world-origin holding chunk `[-1, -1]`.
+
+## [1.2.6] - 2026-12-17
+
+### Fixed
+- **Eliminated native `sable_rapier` Rust panic (`SIGABRT`) triggered by void-sublevel detachment**:
+  - Removed destructive `pipeline.remove(self)` detachment from `ServerSubLevelGuardMixin`. Native `Rapier3D_removeSubLevel` deletes octrees/bodies/ImpulseJoints without cleaning Sable's Rust `scene.joints` / `scene.ropes` tables, causing immediate FFI aborts on coupled sub-levels or subsequent plot chunk uploads.
+  - Changed `freezeVoidSubLevels` default to `false` (deferring to Sable's native `sub_level_remove_min` cleanup); when explicitly enabled, it now performs a non-destructive soft freeze (velocity reset + actor skip) while keeping the Rapier rigid body registered and valid.
+  - Hardened `RapierPhysicsPipelineGuardMixin` with 4 previously unguarded JNI entry points (`handleChunkSectionAddition`, `handleBlockChange`, `addConstraint`, `add(KinematicContraption)`) and added `RapierRopeHandleGuardMixin` for `RapierRopeHandle#setAttachment`.
+  - Updated `/sableguard status` and `/sableguard reload` to report `freezeVoidSubLevels`, `voidFreezeDepthBelowMinY`, and `holdingThrashBackoffEnabled`.
+
 ## [1.2.2] - 2026-12-13
 
 ### Added

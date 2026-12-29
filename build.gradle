@@ -63,6 +63,9 @@ dependencies {
     compileOnly("dev.ryanhcode.sable-companion:sable-companion-common-1.21.1:${sable_companion_version}") {
         transitive = false
     }
+    compileOnly("dev.ryanhcode.sable:sable-sable_rapier-1.21.1:${sable_rapier_version}") {
+        transitive = false
+    }
 
     // Optional local runtime mods for isolated server / GameTest verification (ignored by git).
     // Place Sable + optional target mods (Create, Create Aeronautics, Tetra, Art of Forging, etc.) into libs/.

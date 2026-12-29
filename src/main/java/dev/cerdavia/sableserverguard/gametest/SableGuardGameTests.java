@@ -12,6 +12,7 @@ import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.entity_collision.SubLevelEntityCollision;
 import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
 import dev.cerdavia.sableserverguard.SableGuardMixinPlugin;
+import dev.cerdavia.sableserverguard.access.VoidFrozenSubLevelAccess;
 import dev.cerdavia.sableserverguard.SableServerGuard;
 import dev.cerdavia.sableserverguard.config.ConfigManager;
 import dev.cerdavia.sableserverguard.config.SableGuardConfig;
@@ -941,45 +942,141 @@ public final class SableGuardGameTests {
     public static void voidFallenSubLevelFreezesPhysicsAndStopsVelocity(final GameTestHelper helper) {
         GuardDiagnostics.reset();
         final SableGuardConfig previous = ConfigManager.get();
-        ConfigManager.overrideForTests(SableGuardConfig.defaults());
+        final SableGuardConfig enabledVoidFreeze = new SableGuardConfig(
+                true, true, true, SableGuardConfig.DEFAULT_VOID_FREEZE_DEPTH, true,
+                true, SableGuardConfig.DEFAULT_SOFT_ALTITUDE_CEILING_Y, true,
+                true, true, true, true,
+                true, true, SableGuardConfig.DEFAULT_MAX_MOTION_SPEED, true, SableGuardConfig.DEFAULT_MAX_LOCAL_BLOCK_SCAN_VOLUME, false,
+                false, false, SableGuardConfig.DEFAULT_MAX_AREA_EFFECT_CLOUDS_PER_CHUNK,
+                512, 100, false
+        );
+        ConfigManager.overrideForTests(enabledVoidFreeze);
 
         final ServerLevel level = helper.getLevel();
         final ServerSubLevelContainer container = SubLevelContainer.getContainer(level);
         final BlockPos source = helper.absolutePos(new BlockPos(2, 2, 2));
+        final BlockPos anchor = helper.absolutePos(new BlockPos(5, 2, 2));
         level.setBlockAndUpdate(source, Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(anchor, Blocks.STONE.defaultBlockState());
 
         final ServerSubLevel subLevel = assemble(level, source, List.of(source));
+        final ServerSubLevel partner = assemble(level, anchor, List.of(anchor));
         try {
             final RigidBodyHandle handle = RigidBodyHandle.of(subLevel);
             if (handle == null || !handle.isValid()) {
                 helper.fail("Expected valid RigidBodyHandle for void-freeze test sub-level");
                 return;
             }
+            final var physicsSystem = container.physicsSystem();
+            final var pipeline = physicsSystem.getPipeline();
+
+            // Attach a fixed constraint between subLevel and partner (reproduces 2026-12-17 18:09 crash condition)
+            final var subBb = subLevel.getPlot().getBoundingBox();
+            final var partnerBb = partner.getPlot().getBoundingBox();
+            final Vector3d subPlotCenter = new Vector3d(subBb.minX() + 0.5D, subBb.minY() + 0.5D, subBb.minZ() + 0.5D);
+            final Vector3d partnerPlotCenter = new Vector3d(partnerBb.minX() + 0.5D, partnerBb.minY() + 0.5D, partnerBb.minZ() + 0.5D);
+            if (pipeline != null) {
+                pipeline.addConstraint(
+                        subLevel,
+                        partner,
+                        new dev.ryanhcode.sable.api.physics.constraint.FixedConstraintConfiguration(
+                                subPlotCenter, partnerPlotCenter, new Quaterniond()
+                        )
+                );
+            }
+
             // Teleport sub-level deep into the void (below Overworld minY - 32 => -96, e.g. y = -120)
-            // with downward velocity, matching the live production y = -111 stuck sub-level.
+            // with downward velocity. Soft freeze must zero velocity and pause actors WITHOUT
+            // calling pipeline.remove(self), keeping Rapier joints/octrees 100% consistent.
             final double deepVoidY = level.getMinBuildHeight() - 56.0D;
             handle.teleport(new Vector3d(source.getX() + 0.5D, deepVoidY, source.getZ() + 0.5D), new Quaterniond());
             handle.addLinearAndAngularVelocity(new Vector3d(0.0D, -25.0D, 0.0D), new Vector3d(1.0D, 0.0D, 0.0D));
             subLevel.updateBoundingBox();
             subLevel.forceUpdateGlobalBounds();
 
-            final var physicsSystem = container.physicsSystem();
             subLevel.prePhysicsTick(physicsSystem, handle, 0.05D);
 
             final GuardDiagnostics.Snapshot snap = GuardDiagnostics.snapshot();
-            if (snap.voidSubLevelFreezes() < 1L) {
-                helper.fail("Expected voidSubLevelFreezes >= 1 below y="
-                        + (level.getMinBuildHeight() - previous.voidFreezeDepthBelowMinY())
+            if (snap.voidSubLevelFreezes() != 1L) {
+                helper.fail("Expected exactly 1 voidSubLevelFreezes below y="
+                        + (level.getMinBuildHeight() - enabledVoidFreeze.voidFreezeDepthBelowMinY())
                         + " (bbox=" + subLevel.boundingBox() + "), got " + snap);
                 return;
             }
-            if (!SableGuardMixinPlugin.appliedMixins().contains("lifecycle.SubLevelHoldingChunkGuardMixin")) {
-                helper.fail("Expected lifecycle.SubLevelHoldingChunkGuardMixin to be applied");
+            if (!(subLevel instanceof VoidFrozenSubLevelAccess vf) || !vf.sableGuard$isVoidFrozen()) {
+                helper.fail("Expected void-fallen sub-level to be marked soft void-frozen");
+                return;
+            }
+            // Full physics ticks with active constraint + plot block change must NOT panic native sable_rapier!
+            for (int tickIdx = 0; tickIdx < 3; tickIdx++) {
+                physicsSystem.tick(container);
+            }
+            final var velAfterFreeze = handle.getLinearVelocity();
+            if (velAfterFreeze.lengthSquared() > 2.0D) {
+                helper.fail("Expected low/reset velocity for soft void-frozen sub-level, got " + velAfterFreeze);
+                return;
+            }
+            if (GuardDiagnostics.snapshot().voidSubLevelFreezes() != 1L) {
+                helper.fail("Expected zero duplicate void-freeze warnings once soft-frozen, got "
+                        + GuardDiagnostics.snapshot().voidSubLevelFreezes());
+                return;
+            }
+
+            // Upward rescue teleport must clear void-frozen flag seamlessly
+            handle.teleport(new Vector3d(source.getX() + 0.5D, source.getY() + 20.0D, source.getZ() + 0.5D), new Quaterniond());
+            if (vf.sableGuard$isVoidFrozen()) {
+                helper.fail("Expected upward rescue teleport to clear void-frozen flag");
+                return;
+            }
+            physicsSystem.tick(container);
+
+            // Now genuinely remove subLevel from container & pipeline, and verify ALL guarded
+            // Rapier JNI entry points (including addConstraint, handleChunkSectionAddition,
+            // handleBlockChange, readPose, getLinearVelocity, remove) safely no-op without Rust panic!
+            container.removeSubLevel(subLevel, SubLevelRemovalReason.REMOVED);
+            container.processSubLevelRemovals();
+            if (pipeline != null) {
+                final var directLin = pipeline.getLinearVelocity(subLevel, new Vector3d(9.0D, 9.0D, 9.0D));
+                final var directAng = pipeline.getAngularVelocity(subLevel, new Vector3d(9.0D, 9.0D, 9.0D));
+                pipeline.onStatsChanged(subLevel);
+                pipeline.wakeUp(subLevel);
+                pipeline.teleport(subLevel, new Vector3d(0.0D, deepVoidY, 0.0D), new Quaterniond());
+                pipeline.applyImpulse(subLevel, new Vector3d(), new Vector3d(1.0D, 0.0D, 0.0D));
+                pipeline.readPose(subLevel, new dev.ryanhcode.sable.companion.math.Pose3d());
+                final var blockedConstraint = pipeline.addConstraint(
+                        subLevel,
+                        partner,
+                        new dev.ryanhcode.sable.api.physics.constraint.FixedConstraintConfiguration(
+                                subPlotCenter, partnerPlotCenter, new Quaterniond()
+                        )
+                );
+                if (blockedConstraint != null) {
+                    helper.fail("Expected addConstraint on removed sub-level to return null");
+                    return;
+                }
+                pipeline.remove(subLevel); // Idempotent double-remove check
+                if (directLin.lengthSquared() > 1e-6D || directAng.lengthSquared() > 1e-6D) {
+                    helper.fail("Expected zero direct pipeline velocity for removed sub-level, got lin="
+                            + directLin + ", ang=" + directAng);
+                    return;
+                }
+            }
+            if (!SableGuardMixinPlugin.appliedMixins().contains("lifecycle.SubLevelHoldingChunkGuardMixin")
+                    || !SableGuardMixinPlugin.appliedMixins().contains("lifecycle.SubLevelPhysicsSystemGuardMixin")
+                    || !SableGuardMixinPlugin.appliedMixins().contains("lifecycle.RapierPhysicsPipelineGuardMixin")
+                    || !SableGuardMixinPlugin.appliedMixins().contains("lifecycle.RapierRopeHandleGuardMixin")) {
+                helper.fail("Expected all lifecycle Rapier guard mixins to be applied; got "
+                        + SableGuardMixinPlugin.appliedMixins());
                 return;
             }
             helper.succeed();
         } finally {
-            container.removeSubLevel(subLevel, SubLevelRemovalReason.REMOVED);
+            if (!subLevel.isRemoved()) {
+                container.removeSubLevel(subLevel, SubLevelRemovalReason.REMOVED);
+            }
+            if (!partner.isRemoved()) {
+                container.removeSubLevel(partner, SubLevelRemovalReason.REMOVED);
+            }
             container.processSubLevelRemovals();
             ConfigManager.overrideForTests(previous);
         }
@@ -1011,5 +1108,216 @@ public final class SableGuardGameTests {
 
     private static ServerSubLevel assemble(final ServerLevel level, final BlockPos anchor, final List<BlockPos> blocks) {
         return SubLevelAssemblyHelper.assembleBlocks(level, anchor, blocks, BoundingBox3i.from(blocks));
+    }
+
+    @GameTest(template = "empty", batch = "lifecycle", timeoutTicks = 60)
+    public static void subLevelStorageFileStripsDsyncAndPrunesZombiePlungers(final GameTestHelper helper) {
+        GuardDiagnostics.reset();
+        final SableGuardConfig previous = ConfigManager.get();
+        ConfigManager.overrideForTests(SableGuardConfig.defaults());
+        java.nio.file.Path tempDir = null;
+        try {
+            // 1. Verify SubLevelStorageFileNoDsyncMixin strips StandardOpenOption.DSYNC cleanly.
+            tempDir = java.nio.file.Files.createTempDirectory("sable-nodsync-test-");
+            final java.nio.file.Path regionPath = tempDir.resolve("test.sable");
+            try (var storageFile = new dev.ryanhcode.sable.sublevel.storage.region.SubLevelStorageFile(
+                    regionPath, tempDir, 4096)) {
+                if (GuardDiagnostics.snapshot().dsyncStripped() < 1L) {
+                    helper.fail("Expected SubLevelStorageFileNoDsyncMixin to strip DSYNC, got " + GuardDiagnostics.snapshot());
+                    return;
+                }
+            }
+
+            // 2. Verify LaunchedPlungerServerHandlerGuardMixin prunes removed plungers from LEVEL_PLUNGERS.
+            if (SableGuardMixinPlugin.isSimulatedDetected()) {
+                final ServerLevel level = helper.getLevel();
+                final EntityType<?> plungerType = BuiltInRegistries.ENTITY_TYPE.get(
+                        ResourceLocation.parse("simulated:launched_plunger"));
+                final Entity zombiePlunger = plungerType.create(level);
+                if (zombiePlunger == null) {
+                    helper.fail("Failed to create simulated:launched_plunger entity");
+                    return;
+                }
+                final Class<?> handlerClass = Class.forName(
+                        "dev.simulated_team.simulated.content.entities.launched_plunger.LaunchedPlungerServerHandler");
+                final Method addPlunger = handlerClass.getMethod(
+                        "addLaunchedPlunger", net.minecraft.world.level.Level.class, zombiePlunger.getClass());
+                final Method tickAll = handlerClass.getMethod(
+                        "physicsTickAllPlungers",
+                        dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem.class,
+                        double.class
+                );
+                // Discard first so addPlunger simulates a leaked removed entry still sitting in LEVEL_PLUNGERS.
+                zombiePlunger.discard();
+                addPlunger.invoke(null, level, zombiePlunger);
+
+                final ServerSubLevelContainer container = SubLevelContainer.getContainer(level);
+                tickAll.invoke(null, container.physicsSystem(), 0.025D);
+                final long prunedAfterFirst = GuardDiagnostics.snapshot().zombiePlungersPruned();
+                if (prunedAfterFirst < 1L) {
+                    helper.fail("Expected zombie plunger to be pruned from LEVEL_PLUNGERS, got " + GuardDiagnostics.snapshot());
+                    return;
+                }
+                // Second tick must find 0 zombie plungers left (no infinite loop!)
+                tickAll.invoke(null, container.physicsSystem(), 0.025D);
+                if (GuardDiagnostics.snapshot().zombiePlungersPruned() != prunedAfterFirst) {
+                    helper.fail("Zombie plunger was not actually removed from LEVEL_PLUNGERS!");
+                    return;
+                }
+            }
+
+            helper.succeed();
+        } catch (final Throwable ex) {
+            helper.fail("subLevelStorageFileStripsDsyncAndPrunesZombiePlungers threw: " + ex);
+        } finally {
+            ConfigManager.overrideForTests(previous);
+            if (tempDir != null) {
+                try (var stream = java.nio.file.Files.walk(tempDir)) {
+                    stream.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
+                        try {
+                            java.nio.file.Files.deleteIfExists(p);
+                        } catch (final java.io.IOException ignored) {
+                        }
+                    });
+                } catch (final java.io.IOException ignored) {
+                }
+            }
+        }
+    }
+
+    @GameTest(template = "empty", batch = "lifecycle", timeoutTicks = 120)
+    public static void physicsWatchdogMonitorsSoftFreezesAndRecoversCleanly(final GameTestHelper helper) {
+        GuardDiagnostics.reset();
+        dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadGuard.clearAll();
+        final SableGuardConfig previous = ConfigManager.get();
+        final SableGuardConfig fastTestCfg = new SableGuardConfig(
+                true, true, false, SableGuardConfig.DEFAULT_VOID_FREEZE_DEPTH,
+                true, true, SableGuardConfig.DEFAULT_SOFT_ALTITUDE_CEILING_Y, true, true,
+                true, 10.0D, 15.0D, 5, 20.0D, true, 40, 4,
+                true, true, true, true,
+                true, true, SableGuardConfig.DEFAULT_MAX_MOTION_SPEED, true,
+                SableGuardConfig.DEFAULT_MAX_LOCAL_BLOCK_SCAN_VOLUME, false,
+                false, false, SableGuardConfig.DEFAULT_MAX_AREA_EFFECT_CLOUDS_PER_CHUNK,
+                512, 100, false
+        );
+        ConfigManager.overrideForTests(fastTestCfg);
+
+        final ServerLevel level = helper.getLevel();
+        final ServerSubLevelContainer container = SubLevelContainer.getContainer(level);
+        final BlockPos parkedPos = helper.absolutePos(new BlockPos(1, 3, 1));
+        final BlockPos jammedPos = helper.absolutePos(new BlockPos(5, 3, 5));
+        level.setBlockAndUpdate(parkedPos, Blocks.STONE.defaultBlockState());
+        level.setBlockAndUpdate(jammedPos, Blocks.IRON_BLOCK.defaultBlockState());
+
+        final ServerSubLevel parked = assemble(level, parkedPos, List.of(parkedPos));
+        final ServerSubLevel jammed = assemble(level, jammedPos, List.of(jammedPos));
+        parked.setName("ParkedShip");
+        jammed.setName("JammedShip");
+
+        helper.runAfterDelay(5, () -> {
+            try {
+                final var state = dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadGuard.getStateIfPresent(level.dimension());
+                if (state == null || state.tracker.totalStepsMeasured() < 1L) {
+                    helper.fail("Expected SubLevelPhysicsSystemGuardMixin to measure live physics steps");
+                    return;
+                }
+
+                // Simulate jammed ship producing repeated high-impulse collisions & angular thrashing
+                parked.latestLinearVelocity.zero();
+                parked.latestAngularVelocity.zero();
+                jammed.latestLinearVelocity.set(1.0D, 0.0D, 0.0D);
+                jammed.latestAngularVelocity.set(0.0D, 20.0D, 0.0D);
+
+                final var pipeline = container.physicsSystem().getPipeline();
+                for (int i = 0; i < 20; i++) {
+                    dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadGuard.recordSubLevelCollision(
+                            level, jammed.getUniqueId(), 150.0D
+                    );
+                    dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadGuard.afterPhysicsTick(level, container, pipeline, 45.0D);
+                }
+
+                if (state.tracker.tier().level() < dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadPolicy.Tier.PROTECT_HALF.level()) {
+                    helper.fail("Expected PhysicsWatchdog to escalate to PROTECT_HALF+, got " + state.tracker.tier());
+                    return;
+                }
+                if (!(jammed instanceof dev.cerdavia.sableserverguard.access.PhysicsFrozenSubLevelAccess jammedFreeze)
+                        || !jammedFreeze.sableGuard$isPhysicsFrozenNow()) {
+                    helper.fail("Expected jammed suspect sub-level to be non-destructively soft-frozen");
+                    return;
+                }
+                if (parked instanceof dev.cerdavia.sableserverguard.access.PhysicsFrozenSubLevelAccess parkedFreeze
+                        && parkedFreeze.sableGuard$isPhysicsFrozenNow()) {
+                    helper.fail("Stationary parked sub-level must NOT be falsely soft-frozen");
+                    return;
+                }
+                // Rapier body must remain alive (never pipeline.remove!)
+                if (jammed.isRemoved() || container.getSubLevel(jammed.getUniqueId()) != jammed) {
+                    helper.fail("Soft-freeze must never remove the live ServerSubLevel");
+                    return;
+                }
+                // Verify forces/wakeUps are safely blocked while frozen without throwing or crashing
+                pipeline.wakeUp(jammed);
+                pipeline.applyLinearAndAngularImpulse(jammed, new Vector3d(10.0, 0.0, 0.0), new Vector3d(0.0, 10.0, 0.0), true);
+
+                // Verify beforePhysicsTick drops substeps 2 -> 1 and restores original cleanly
+                final var cfgData = container.physicsSystem().getConfig();
+                final int savedSubsteps = cfgData.substepsPerTick;
+                cfgData.substepsPerTick = 2;
+                boolean sawSkip = false;
+                boolean sawSubstepReduce = false;
+                for (int i = 0; i < 8; i++) {
+                    final var plan = dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadGuard.beforePhysicsTick(level, cfgData);
+                    if (plan.skipTick()) {
+                        sawSkip = true;
+                    } else if (plan.substepReduced()) {
+                        sawSubstepReduce = true;
+                        cfgData.substepsPerTick = plan.originalSubsteps();
+                    }
+                }
+                cfgData.substepsPerTick = savedSubsteps;
+                if (!sawSkip || !sawSubstepReduce) {
+                    helper.fail("Expected both pacing skip and substep drop in Tier 2+, skip=" + sawSkip + " reduce=" + sawSubstepReduce);
+                    return;
+                }
+
+                // Verify single-substep cap threshold
+                if (!dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadGuard.shouldCapRemainingSubsteps(level, 25.0D)) {
+                    helper.fail("Expected shouldCapRemainingSubsteps to trigger at 25ms >= 20ms cap");
+                    return;
+                }
+
+                // Verify smooth recovery to NORMAL once fast ticks resume
+                for (int i = 0; i < 60; i++) {
+                    dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadGuard.afterPhysicsTick(level, container, pipeline, 1.0D);
+                }
+                if (state.tracker.tier() != dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadPolicy.Tier.NORMAL) {
+                    helper.fail("Expected PhysicsWatchdog to recover to NORMAL, got " + state.tracker.tier());
+                    return;
+                }
+
+                // Verify removal cleanly clears manual freeze
+                jammedFreeze.sableGuard$setManualPhysicsFrozen(true);
+                container.removeSubLevel(jammed, SubLevelRemovalReason.REMOVED);
+                container.processSubLevelRemovals();
+                if (jammedFreeze.sableGuard$isManuallyPhysicsFrozen()) {
+                    helper.fail("Expected onSubLevelRemoved to clear manual physics freeze state");
+                    return;
+                }
+
+                helper.succeed();
+            } catch (final Throwable ex) {
+                helper.fail("physicsWatchdogMonitorsSoftFreezesAndRecoversCleanly threw: " + ex);
+            } finally {
+                if (!parked.isRemoved()) {
+                    container.removeSubLevel(parked, SubLevelRemovalReason.REMOVED);
+                }
+                if (!jammed.isRemoved()) {
+                    container.removeSubLevel(jammed, SubLevelRemovalReason.REMOVED);
+                }
+                container.processSubLevelRemovals();
+                dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadGuard.clearAll();
+                ConfigManager.overrideForTests(previous);
+            }
+        });
     }
 }

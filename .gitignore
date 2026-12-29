@@ -7,6 +7,7 @@ out/
 # Local runtime test servers & third-party test mods
 run/
 libs/
+compile_libs/
 
 # IDE & editor files
 .idea/

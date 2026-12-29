@@ -92,6 +92,33 @@ public final class ConfigManager {
                 "Depth in blocks below level minBuildHeight at which void-fallen sub-levels freeze [0.0..4096.0] (default 32.0 => y < -96 in Overworld; hot-reloadable).");
         dirty |= ensureDefault(lifecycle, "holdingThrashBackoffEnabled", defaults.holdingThrashBackoffEnabled(),
                 "Apply bounded exponential reload cooldowns (10s..120s) to holding sub-levels that fail to load or repeatedly unload/reload rapidly (hot-reloadable).");
+        dirty |= ensureDefault(lifecycle, "softAltitudeCeilingEnabled", defaults.softAltitudeCeilingEnabled(),
+                "Smoothly arrest upward flight above softAltitudeCeilingY instead of letting ships hit Sable's destructive sub_level_remove_max ceiling (hot-reloadable).");
+        dirty |= ensureDefault(lifecycle, "softAltitudeCeilingY", defaults.softAltitudeCeilingY(),
+                "Maximum boundingBox.maxY before non-destructive upward braking engages [256.0..100000.0] (default 768.0; hot-reloadable).");
+        dirty |= ensureDefault(lifecycle, "zeroBoundsGuardEnabled", defaults.zeroBoundsGuardEnabled(),
+                "Sync global bounding boxes immediately after SubLevelAssemblyHelper.assembleBlocks and guard against zero-bounds mis-unloads into chunk [-1, -1] (hot-reloadable).");
+        dirty |= ensureDefault(lifecycle, "stripHardcodedDsync", defaults.stripHardcodedDsync(),
+                "Strip hardcoded StandardOpenOption.DSYNC from Sable SubLevelStorageFile FileChannel.open() so sub-level region writes respect OS page cache instead of blocking the server thread for 2-5s on shared storage (applies to newly opened files; restart for existing files).");
+
+        final CommentedConfig physicsWatchdog = ensureSection(root, "physicsWatchdog",
+                "Real-time Rapier3D physics step watchdog: detects jammed/overloaded sub-levels, alerts OPs and nearby players, and applies non-destructive protection (substep reduction, targeted soft-freeze, and bounded step pacing; all keys hot-reloadable).");
+        dirty |= ensureDefault(physicsWatchdog, "enabled", defaults.physicsWatchdogEnabled(),
+                "Enable per-dimension Rapier physics step monitoring, culprit alerting, and non-destructive overload protection (hot-reloadable).");
+        dirty |= ensureDefault(physicsWatchdog, "alertMs", defaults.physicsAlertMs(),
+                "Rolling physics step EMA (ms/tick) threshold to enter Tier 1 (drop to 1 substep & emit culprit alerts) [1.0..200.0] (default 12.0).");
+        dirty |= ensureDefault(physicsWatchdog, "protectMs", defaults.physicsProtectMs(),
+                "Rolling physics step EMA (ms/tick) threshold to enter Tier 2 (soft-freeze top jammed suspects & pace steps) [2.0..250.0] (default 18.0).");
+        dirty |= ensureDefault(physicsWatchdog, "sustainTicks", defaults.physicsSustainTicks(),
+                "Consecutive over-budget physics ticks required before escalating a protection tier [5..600] (default 40 = 2s).");
+        dirty |= ensureDefault(physicsWatchdog, "singleSubstepCapMs", defaults.physicsSingleSubstepCapMs(),
+                "If a single substep exceeds this wall-clock duration (ms), skip remaining substeps on the same tick [5.0..200.0] (default 25.0).");
+        dirty |= ensureDefault(physicsWatchdog, "autoFreezeSuspects", defaults.physicsAutoFreezeSuspects(),
+                "Non-destructively soft-freeze the highest-scoring jammed/colliding suspect sub-level(s) in Tier 2+ (zeros velocity, pauses forces/wakeUps, never deletes ships).");
+        dirty |= ensureDefault(physicsWatchdog, "softFreezeTicks", defaults.physicsSoftFreezeTicks(),
+                "Duration in ticks of an automatic temporary soft-freeze before auto-probing recovery [20..6000] (default 100 = 5s).");
+        dirty |= ensureDefault(physicsWatchdog, "maxStepDivisor", defaults.physicsMaxStepDivisor(),
+                "Maximum physics step pacing divisor under severe Tier 3 overload (1=disabled, 2=10Hz, 4=5Hz) [1..8] (default 4).");
 
         final CommentedConfig chunkLeakGuard = ensureSection(root, "chunkLeakGuard",
                 "Non-loading chunk read guards that prevent perpetual Ticket[unknown 33] (23x23 = 529 chunk) leaks in Create / Simulated / Aeronautics.");
@@ -146,6 +173,18 @@ public final class ConfigManager {
                 readBoolean(lifecycle, "freezeVoidSubLevels", defaults.freezeVoidSubLevels()),
                 readDouble(lifecycle, "voidFreezeDepthBelowMinY", defaults.voidFreezeDepthBelowMinY()),
                 readBoolean(lifecycle, "holdingThrashBackoffEnabled", defaults.holdingThrashBackoffEnabled()),
+                readBoolean(lifecycle, "softAltitudeCeilingEnabled", defaults.softAltitudeCeilingEnabled()),
+                readDouble(lifecycle, "softAltitudeCeilingY", defaults.softAltitudeCeilingY()),
+                readBoolean(lifecycle, "zeroBoundsGuardEnabled", defaults.zeroBoundsGuardEnabled()),
+                readBoolean(lifecycle, "stripHardcodedDsync", defaults.stripHardcodedDsync()),
+                readBoolean(physicsWatchdog, "enabled", defaults.physicsWatchdogEnabled()),
+                readDouble(physicsWatchdog, "alertMs", defaults.physicsAlertMs()),
+                readDouble(physicsWatchdog, "protectMs", defaults.physicsProtectMs()),
+                readInt(physicsWatchdog, "sustainTicks", defaults.physicsSustainTicks()),
+                readDouble(physicsWatchdog, "singleSubstepCapMs", defaults.physicsSingleSubstepCapMs()),
+                readBoolean(physicsWatchdog, "autoFreezeSuspects", defaults.physicsAutoFreezeSuspects()),
+                readInt(physicsWatchdog, "softFreezeTicks", defaults.physicsSoftFreezeTicks()),
+                readInt(physicsWatchdog, "maxStepDivisor", defaults.physicsMaxStepDivisor()),
                 readBoolean(chunkLeakGuard, "enabled", defaults.chunkLeakGuardEnabled()),
                 readBoolean(itemIsolation, "enabled", defaults.itemIsolationEnabled()),
                 readBoolean(itemIsolation, "skipEntityCollisions", defaults.skipEntityCollisions()),

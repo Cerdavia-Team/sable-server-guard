@@ -18,6 +18,13 @@ final class ConfigManagerTest {
         assertTrue(Files.exists(path));
         assertEquals(SableGuardConfig.defaults(), first);
         assertTrue(first.chunkLeakGuardEnabled());
+        assertTrue(first.softAltitudeCeilingEnabled());
+        assertEquals(SableGuardConfig.DEFAULT_SOFT_ALTITUDE_CEILING_Y, first.softAltitudeCeilingY());
+        assertTrue(first.zeroBoundsGuardEnabled());
+        assertTrue(first.physicsWatchdogEnabled());
+        assertEquals(SableGuardConfig.DEFAULT_PHYSICS_ALERT_MS, first.physicsAlertMs());
+        assertEquals(SableGuardConfig.DEFAULT_PHYSICS_PROTECT_MS, first.physicsProtectMs());
+        assertEquals(SableGuardConfig.DEFAULT_PHYSICS_MAX_STEP_DIVISOR, first.physicsMaxStepDivisor());
         assertFalse(first.artOfForgingDragonMistGuard());
         assertFalse(first.areaEffectCloudChunkCapEnabled());
         assertEquals(SableGuardConfig.DEFAULT_MAX_AREA_EFFECT_CLOUDS_PER_CHUNK, first.maxAreaEffectCloudsPerChunk());
@@ -52,6 +59,9 @@ final class ConfigManagerTest {
         assertTrue(cfg.trackBypassCounters());
 
         // New sections auto-populated with safe defaults
+        assertTrue(cfg.softAltitudeCeilingEnabled());
+        assertEquals(SableGuardConfig.DEFAULT_SOFT_ALTITUDE_CEILING_Y, cfg.softAltitudeCeilingY());
+        assertTrue(cfg.zeroBoundsGuardEnabled());
         assertTrue(cfg.chunkLeakGuardEnabled());
         assertTrue(cfg.collisionGuardEnabled());
         assertTrue(cfg.guardNonFiniteMotion());
@@ -64,6 +74,7 @@ final class ConfigManagerTest {
         assertEquals(SableGuardConfig.DEFAULT_MAX_AREA_EFFECT_CLOUDS_PER_CHUNK, cfg.maxAreaEffectCloudsPerChunk());
 
         final String written = Files.readString(path);
+        assertTrue(written.contains("[physicsWatchdog]"));
         assertTrue(written.contains("[chunkLeakGuard]"));
         assertTrue(written.contains("[collisionGuard]"));
         assertTrue(written.contains("[optionalGuards]"));

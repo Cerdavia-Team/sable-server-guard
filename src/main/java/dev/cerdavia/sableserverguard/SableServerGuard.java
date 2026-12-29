@@ -7,6 +7,7 @@ import dev.cerdavia.sableserverguard.config.SableGuardConfig;
 import dev.cerdavia.sableserverguard.diagnostics.GuardDiagnostics;
 import dev.cerdavia.sableserverguard.entity.AreaEffectCloudGuard;
 import dev.cerdavia.sableserverguard.lifecycle.HoldingThrashGuard;
+import dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadGuard;
 import net.neoforged.bus.api.EventPriority;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
@@ -18,10 +19,15 @@ import org.slf4j.Logger;
 @Mod(SableServerGuard.MOD_ID)
 public final class SableServerGuard {
     public static final String MOD_ID = "sable_server_guard";
-    public static final String VERSION = "1.2.2";
+    private static volatile String version = "dev";
     public static final Logger LOGGER = LogUtils.getLogger();
 
+    public static String version() {
+        return version;
+    }
+
     public SableServerGuard(final IEventBus modBus, final ModContainer container) {
+        version = container.getModInfo().getVersion().toString();
         final SableGuardConfig config = ConfigManager.get();
         NeoForge.EVENT_BUS.addListener(GuardCommands::onRegisterCommands);
         NeoForge.EVENT_BUS.addListener(SableServerGuard::onServerStopping);
@@ -29,10 +35,11 @@ public final class SableServerGuard {
         NeoForge.EVENT_BUS.addListener(EventPriority.LOWEST, AreaEffectCloudGuard::onEntityJoinCommit);
         NeoForge.EVENT_BUS.addListener(AreaEffectCloudGuard::onEntityLeave);
         NeoForge.EVENT_BUS.addListener(AreaEffectCloudGuard::onLevelUnload);
+        NeoForge.EVENT_BUS.addListener(PhysicsOverloadGuard::onLevelUnload);
 
         LOGGER.info(
                 "Sable Server Guard {} initialized (sableBetterTps={}, appliedMixins={}, skippedMixins={}, config={})",
-                VERSION,
+                version,
                 SableGuardMixinPlugin.isSableBetterTpsDetected(),
                 SableGuardMixinPlugin.appliedMixins(),
                 SableGuardMixinPlugin.skippedMixins(),
@@ -43,6 +50,7 @@ public final class SableServerGuard {
     private static void onServerStopping(final ServerStoppingEvent event) {
         AreaEffectCloudGuard.clearAll();
         HoldingThrashGuard.clearAll();
+        PhysicsOverloadGuard.clearAll();
         GuardDiagnostics.reset();
     }
 }
