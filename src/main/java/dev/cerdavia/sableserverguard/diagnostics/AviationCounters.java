@@ -4,7 +4,7 @@ import java.util.StringJoiner;
 import java.util.concurrent.atomic.LongAdder;
 
 public enum AviationCounters {
-    MAGNET_SKIPS, ENGINE_SKIPS;
+    MAGNET_SKIPS, ENGINE_SKIPS, LASER_CLAMPS, ROPE_READS_BLOCKED, NEIGHBOURS_PRUNED;
 
     private final LongAdder count = new LongAdder();
 

@@ -32,6 +32,11 @@
     "collision.SubLevelCollisionPruneMixin",
     "aviation.SimulatedRedstoneMagnetParticleGuardMixin",
     "aviation.SimulatedPortableEngineMixin",
+    "aviation.RopeAttachmentAccess",
+    "aviation.SimulatedServerRopeStrandMixin",
+    "aviation.SimulatedRopeStrandHolderGuardMixin",
+    "aviation.SimulatedLaserBehaviourMixin",
+    "aviation.CreateRotationPropagatorGuardMixin",
     "optional.DragonMistEffectGuardMixin"
   ],
   "injectors": {
