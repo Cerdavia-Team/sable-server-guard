@@ -4,6 +4,10 @@
 
 面向 **Minecraft 1.21.1 / NeoForge** 的**纯服务端**稳定性、防崩溃、碰撞裁剪与区块防泄漏守护模组，专为 **Sable (2.0.3 – 2.0.x)** 及 **Create: Aeronautics / Simulated** 联机服打造。
 
+**1.3.0 开发版** 新增飞艇异步区块票据和边缘软制动。安装 Create 和 Simulated 后，另启用磁铁粒子限流、便携引擎热态更新、绳索端点检查、激光投影截断和传动邻区块保护。可通过 `/sableguard status` 查看计数。更新旧组合时先安装新 Guard，确认旧版 Perf 仍持有的同名注入已退让，再更新 Perf。
+
+以上功能默认开启。如需全部关闭，在 `[aviationGuards]` 下设置 `enabled = false` 并重启。飞艇异步区块票据和边缘软制动还要求 `chunkLeakGuard.enabled` 开启。
+
 > **维护说明**：本模组随 **Cerdavia（契尔达维亚）** 生产服版本同步维护（`https://www.mcpsa.cn`），基于 **GNU GPL-3.0** 协议按原样（as-is）开源提供。仅面向 **NeoForge 1.21.1 + Sable 2.0.3 – 2.0.x**，不承诺适配其他加载器或游戏版本。
 
 ---

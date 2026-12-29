@@ -7,6 +7,7 @@ import dev.cerdavia.sableserverguard.SableServerGuard;
 import dev.cerdavia.sableserverguard.access.PhysicsFrozenSubLevelAccess;
 import dev.cerdavia.sableserverguard.config.ConfigManager;
 import dev.cerdavia.sableserverguard.config.SableGuardConfig;
+import dev.cerdavia.sableserverguard.diagnostics.AviationCounters;
 import dev.cerdavia.sableserverguard.diagnostics.GuardDiagnostics;
 import dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadGuard;
 import dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadPolicy;
@@ -100,6 +101,9 @@ public final class GuardCommands {
                 cfg.maxLocalBlockScanVolume(),
                 cfg.skipPrimedTntSubLevelCollision()
         )), false);
+
+        source.sendSuccess(() -> Component.literal("  aviationGuards=" + cfg.aviationGuardsEnabled()
+                + " | " + AviationCounters.status()), false);
 
         source.sendSuccess(() -> Component.literal(String.format(
                 "  可选非Sable防护(optionalGuards): dragonMist=%s | aecChunkCap=%s (cap=%d)",

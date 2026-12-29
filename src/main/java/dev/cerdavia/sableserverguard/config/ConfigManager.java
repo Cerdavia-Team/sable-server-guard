@@ -125,6 +125,11 @@ public final class ConfigManager {
         dirty |= ensureDefault(chunkLeakGuard, "enabled", defaults.chunkLeakGuardEnabled(),
                 "Enable non-loading chunk read guard mixins for Simulated lodestones, Create controlled contraptions, and Aeronautics propeller bearings (requires restart).");
 
+        final CommentedConfig aviationGuards = ensureSection(root, "aviationGuards",
+                "Aviation compatibility and physics protections (requires restart).");
+        dirty |= ensureDefault(aviationGuards, "enabled", defaults.aviationGuardsEnabled(),
+                "Enable magnet, engine, rope, laser and kinetic guards. Physics tickets and soft braking also require chunkLeakGuard.enabled.");
+
         final CommentedConfig itemIsolation = ensureSection(root, "itemIsolation",
                 "ItemEntity collision isolation to prevent O(N^2 * K) SubLevelInclusiveLevelEntityGetter lag spikes.");
         dirty |= ensureDefault(itemIsolation, "enabled", defaults.itemIsolationEnabled(),
@@ -186,6 +191,7 @@ public final class ConfigManager {
                 readInt(physicsWatchdog, "softFreezeTicks", defaults.physicsSoftFreezeTicks()),
                 readInt(physicsWatchdog, "maxStepDivisor", defaults.physicsMaxStepDivisor()),
                 readBoolean(chunkLeakGuard, "enabled", defaults.chunkLeakGuardEnabled()),
+                readBoolean(aviationGuards, "enabled", defaults.aviationGuardsEnabled()),
                 readBoolean(itemIsolation, "enabled", defaults.itemIsolationEnabled()),
                 readBoolean(itemIsolation, "skipEntityCollisions", defaults.skipEntityCollisions()),
                 readBoolean(itemIsolation, "skipSubLevelBlockCollision", defaults.skipSubLevelBlockCollision()),

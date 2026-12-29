@@ -10,6 +10,7 @@ public final class MixinPolicy {
     public static final String MIXIN_PACKAGE = "dev.cerdavia.sableserverguard.mixin.";
     public static final String LIFECYCLE_PREFIX = MIXIN_PACKAGE + "lifecycle.";
     public static final String CHUNK_PREFIX = MIXIN_PACKAGE + "chunk.";
+    public static final String AVIATION_PREFIX = MIXIN_PACKAGE + "aviation.";
     public static final String ITEM_PREFIX = MIXIN_PACKAGE + "item.";
     public static final String COLLISION_PREFIX = MIXIN_PACKAGE + "collision.";
     public static final String OPTIONAL_PREFIX = MIXIN_PACKAGE + "optional.";
@@ -114,6 +115,13 @@ public final class MixinPolicy {
             final boolean artOfForgingPresent,
             final boolean rapierPresent
     ) {
+        if (mixinClassName.startsWith(AVIATION_PREFIX)) {
+            if (!config.aviationGuardsEnabled()) return false;
+            if (mixinClassName.equals(AVIATION_PREFIX + "SablePhysicsChunkTicketManagerMixin")) {
+                return config.chunkLeakGuardEnabled();
+            }
+            return simulatedPresent && createPresent;
+        }
         if (RAPIER_ONLY_MIXINS.contains(mixinClassName) && !rapierPresent) {
             return false;
         }
@@ -158,6 +166,13 @@ public final class MixinPolicy {
             return true;
         }
         return true;
+    }
+
+    static String legacyResource(final String mixin) {
+        // The accessor serves only the strand hook, so both yield to the same legacy class.
+        final String hook = mixin.equals(AVIATION_PREFIX + "RopeAttachmentAccess")
+                ? "SimulatedServerRopeStrandMixin" : mixin.substring(mixin.lastIndexOf('.') + 1);
+        return "dev/serverproject/cerdaviaperf/mixin/" + hook + ".class";
     }
 
     public static String shortName(final String mixinClassName) {

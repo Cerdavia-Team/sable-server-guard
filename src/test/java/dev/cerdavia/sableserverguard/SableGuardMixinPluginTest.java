@@ -1,12 +1,61 @@
 package dev.cerdavia.sableserverguard;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import dev.cerdavia.sableserverguard.config.ConfigManager;
 import dev.cerdavia.sableserverguard.config.SableGuardConfig;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 final class SableGuardMixinPluginTest {
+    @Test
+    void aviationSwitchAndChunkSwitchAreIndependent(@TempDir Path dir) throws Exception {
+        Path file = dir.resolve("guards.toml");
+        Files.writeString(file, "[aviationGuards]\nenabled = false\n");
+        var disabled = ConfigManager.loadFrom(file);
+        String prefix = MixinPolicy.AVIATION_PREFIX;
+        for (String name : new String[] {"SimulatedRedstoneMagnetParticleGuardMixin", "SimulatedPortableEngineMixin",
+                "RopeAttachmentAccess", "SimulatedServerRopeStrandMixin", "SimulatedRopeStrandHolderGuardMixin",
+                "SimulatedLaserBehaviourMixin", "CreateRotationPropagatorGuardMixin", "SablePhysicsChunkTicketManagerMixin"}) {
+            assertFalse(MixinPolicy.shouldApply(prefix + name, disabled, false), name);
+        }
+        assertTrue(MixinPolicy.shouldApply(MixinPolicy.CHUNK_PREFIX + "SimulatedLodestoneChunkGuardMixin", disabled, false));
+        Files.writeString(file, "[chunkLeakGuard]\nenabled = false\n");
+        var noChunk = ConfigManager.loadFrom(file);
+        assertFalse(MixinPolicy.shouldApply(prefix + "SablePhysicsChunkTicketManagerMixin", noChunk, false));
+        assertTrue(MixinPolicy.shouldApply(prefix + "SimulatedPortableEngineMixin", noChunk, false));
+    }
+
+    @Test
+    void accessorYieldsWithLegacyRopeStrandOnly() {
+        String base = "dev/serverproject/cerdaviaperf/mixin/";
+        for (String name : new String[] {"RopeAttachmentAccess", "SimulatedServerRopeStrandMixin"}) {
+            assertEquals(base + "SimulatedServerRopeStrandMixin.class",
+                    MixinPolicy.legacyResource(MixinPolicy.AVIATION_PREFIX + name));
+        }
+        assertEquals(base + "SimulatedRopeStrandHolderGuardMixin.class",
+                MixinPolicy.legacyResource(MixinPolicy.AVIATION_PREFIX + "SimulatedRopeStrandHolderGuardMixin"));
+    }
+
+    @Test
+    void physicsTicketsDoNotRequireCreateOrSimulated() {
+        String hook = MixinPolicy.MIXIN_PACKAGE + "aviation.SablePhysicsChunkTicketManagerMixin";
+        assertTrue(MixinPolicy.shouldApply(hook, SableGuardConfig.defaults(), false, false, false, false, false));
+    }
+
+    @Test
+    void aviationRequiresBothOptionalMods() {
+        var cfg = SableGuardConfig.defaults();
+        String engine = MixinPolicy.MIXIN_PACKAGE + "aviation.SimulatedPortableEngineMixin";
+        assertTrue(MixinPolicy.shouldApply(engine, cfg, false, true, true, false, false));
+        assertFalse(MixinPolicy.shouldApply(engine, cfg, false, false, true, false, false));
+        assertFalse(MixinPolicy.shouldApply(engine, cfg, false, true, false, false, false));
+    }
+
     private static final String LEVEL_PLOT = MixinPolicy.LIFECYCLE_PREFIX + "LevelPlotGuardMixin";
     private static final String BOUND_BE = MixinPolicy.LIFECYCLE_PREFIX + "BoundTickingBlockEntityGuardMixin";
     private static final String SERVER_SUB = MixinPolicy.LIFECYCLE_PREFIX + "ServerSubLevelGuardMixin";
