@@ -113,4 +113,73 @@ final class PhysicsOverloadPolicyTest {
             assertFalse(tracker.shouldSkipThisTick(1));
         }
     }
+
+    @Test
+    void substepReducedDoesNotPingPongWhenHalvedDurationStillExceedsRecoveryBudget() {
+        final var tracker = new PhysicsOverloadPolicy.DimensionTracker();
+        final double alertMs = 12.0D;
+        final double protectMs = 18.0D;
+        final int sustain = 40;
+        final int maxDiv = 4;
+
+        // Reproduce production ping-pong scenario: steady 13.6 ms/t at 2 substeps (6.8 ms/substep).
+        // Previously, dropping to 1 substep halved raw elapsedMs to 6.8 ms (< 12.0 * 0.65 = 7.8 ms),
+        // causing immediate false recovery to NORMAL and perpetual 4-second oscillation.
+        int escalations = 0;
+        int recoveries = 0;
+        for (int tick = 0; tick < 600; tick++) {
+            final int applied = tracker.effectiveSubsteps(2);
+            final double stepMs = applied == 2 ? 13.6D : 6.8D;
+            final var dec = tracker.recordMeasuredStep(stepMs, 2, applied, alertMs, protectMs, sustain, maxDiv);
+            if (dec.escalated()) {
+                escalations++;
+            }
+            if (dec.recovered()) {
+                recoveries++;
+            }
+        }
+        assertEquals(1, escalations, "Expected exactly one escalation with zero ping-pong cycles");
+        assertEquals(0, recoveries, "Must not falsely recover while 2-substep normalized load is still 13.6 ms");
+        assertEquals(PhysicsOverloadPolicy.Tier.SUBSTEP_REDUCED, tracker.tier());
+
+        // Once the underlying physics load genuinely drops to 3.0 ms/substep (6.0 ms normalized < 7.8 ms),
+        // it holds dwell/recovery cleanly and recovers back to NORMAL without re-triggering.
+        boolean recovered = false;
+        for (int tick = 0; tick < 120; tick++) {
+            final int applied = tracker.effectiveSubsteps(2);
+            final double stepMs = applied == 2 ? 6.0D : 3.0D;
+            final var dec = tracker.recordMeasuredStep(stepMs, 2, applied, alertMs, protectMs, sustain, maxDiv);
+            if (dec.recovered() && dec.currentTier() == PhysicsOverloadPolicy.Tier.NORMAL) {
+                recovered = true;
+                break;
+            }
+        }
+        assertTrue(recovered, "Expected clean recovery once normalized load drops below recovery ratio");
+        assertEquals(PhysicsOverloadPolicy.Tier.NORMAL, tracker.tier());
+        assertEquals(2, tracker.effectiveSubsteps(2));
+    }
+
+    @Test
+    void alertCooldownMutesRepeatedTierOneReentryWhilePassingHigherTierEscalation() {
+        final var tracker = new PhysicsOverloadPolicy.DimensionTracker();
+
+        // First Tier-1 escalation emits both watchdog alert and OP chat alert
+        assertTrue(tracker.shouldEmitWatchdogAlert(1000L, PhysicsOverloadPolicy.Tier.SUBSTEP_REDUCED, true, 200L));
+        assertTrue(tracker.shouldNotifyOps(1000L, PhysicsOverloadPolicy.Tier.SUBSTEP_REDUCED, true, 600L));
+
+        // Repeated Tier-1 re-entry 80 ticks (4s) later must be rate-limited (no OP spam)
+        assertFalse(tracker.shouldEmitWatchdogAlert(1080L, PhysicsOverloadPolicy.Tier.SUBSTEP_REDUCED, true, 200L));
+        assertFalse(tracker.shouldNotifyOps(1080L, PhysicsOverloadPolicy.Tier.SUBSTEP_REDUCED, true, 600L));
+
+        // Escalation to a strictly higher tier (PROTECT_HALF) passes immediately despite cooldown
+        assertTrue(tracker.shouldEmitWatchdogAlert(1100L, PhysicsOverloadPolicy.Tier.PROTECT_HALF, true, 200L));
+        assertTrue(tracker.shouldNotifyOps(1100L, PhysicsOverloadPolicy.Tier.PROTECT_HALF, true, 600L));
+
+        // Non-escalating tick never notifies OPs
+        assertFalse(tracker.shouldNotifyOps(2000L, PhysicsOverloadPolicy.Tier.PROTECT_HALF, false, 600L));
+
+        // Fresh Tier-1 escalation after full 600-tick cooldown notifies OPs again
+        assertTrue(tracker.shouldEmitWatchdogAlert(1800L, PhysicsOverloadPolicy.Tier.SUBSTEP_REDUCED, true, 200L));
+        assertTrue(tracker.shouldNotifyOps(1800L, PhysicsOverloadPolicy.Tier.SUBSTEP_REDUCED, true, 600L));
+    }
 }

@@ -124,15 +124,20 @@ public final class PhysicsOverloadPolicy {
     public static final class DimensionTracker {
         private Tier tier = Tier.NORMAL;
         private double emaMs = 0.0D;
+        private double normalizedEmaMs = 0.0D;
         private double lastStepMs = 0.0D;
         private double peakStepMs = 0.0D;
         private int overBudgetStreak = 0;
         private int recoveryStreak = 0;
+        private int ticksInCurrentTier = 0;
         private long tickCounter = 0L;
         private long totalStepsMeasured = 0L;
         private long totalStepsSkipped = 0L;
         private long totalSubstepCaps = 0L;
         private long lastAlertTick = Long.MIN_VALUE / 4L;
+        private Tier lastAlertTier = Tier.NORMAL;
+        private long lastOpAlertTick = Long.MIN_VALUE / 4L;
+        private Tier lastOpAlertTier = Tier.NORMAL;
         private long lastFreezeTick = Long.MIN_VALUE / 4L;
 
         public Tier tier() {
@@ -141,6 +146,14 @@ public final class PhysicsOverloadPolicy {
 
         public double emaMs() {
             return this.emaMs;
+        }
+
+        public double normalizedEmaMs() {
+            return this.normalizedEmaMs;
+        }
+
+        public int ticksInCurrentTier() {
+            return this.ticksInCurrentTier;
         }
 
         public double lastStepMs() {
@@ -199,6 +212,54 @@ public final class PhysicsOverloadPolicy {
             this.lastAlertTick = gameTime;
         }
 
+        /**
+         * Rate-limits watchdog log/nearby-player alerts while still letting genuine upward tier
+         * escalations (strictly higher tier than the last alerted tier) pass immediately.
+         * Repeated re-entry into the same tier (e.g. NORMAL -> SUBSTEP_REDUCED) must honor
+         * {@code minCooldownTicks}.
+         */
+        public boolean shouldEmitWatchdogAlert(
+                final long gameTime,
+                final Tier currentTier,
+                final boolean escalated,
+                final long minCooldownTicks
+        ) {
+            final Tier effTier = currentTier != null ? currentTier : Tier.NORMAL;
+            final boolean cooldownExpired = (gameTime - this.lastAlertTick) >= minCooldownTicks;
+            final boolean strictlyHigherTier = escalated && effTier.level() > this.lastAlertTier.level();
+            if (cooldownExpired || strictlyHigherTier) {
+                this.lastAlertTick = gameTime;
+                this.lastAlertTier = effTier;
+                return true;
+            }
+            return false;
+        }
+
+        /**
+         * Rate-limits OP chat alerts: repeated Tier-1 escalations honor {@code opCooldownTicks},
+         * while escalations to a strictly higher protection tier (e.g. PROTECT_HALF / PROTECT_QUARTER)
+         * notify OPs immediately.
+         */
+        public boolean shouldNotifyOps(
+                final long gameTime,
+                final Tier currentTier,
+                final boolean escalated,
+                final long opCooldownTicks
+        ) {
+            if (!escalated) {
+                return false;
+            }
+            final Tier effTier = currentTier != null ? currentTier : Tier.NORMAL;
+            final boolean cooldownExpired = (gameTime - this.lastOpAlertTick) >= opCooldownTicks;
+            final boolean strictlyHigherTier = effTier.level() > this.lastOpAlertTier.level();
+            if (cooldownExpired || strictlyHigherTier) {
+                this.lastOpAlertTick = gameTime;
+                this.lastOpAlertTier = effTier;
+                return true;
+            }
+            return false;
+        }
+
         public boolean canTriggerAutoFreeze(final long gameTime, final long minCooldownTicks) {
             if (gameTime - this.lastFreezeTick >= minCooldownTicks) {
                 this.lastFreezeTick = gameTime;
@@ -213,8 +274,7 @@ public final class PhysicsOverloadPolicy {
 
         /**
          * Updates rolling EMA and evaluates tier transitions using hysteresis.
-         * Note: only called on ticks where physics actually executed (never on skipped pacing ticks),
-         * so skipped ticks never artificially drag EMA toward zero and cause oscillation.
+         * Backwards-compatible overload assuming no substep scaling ({@code 1/1}).
          */
         public StepDecision recordMeasuredStep(
                 final double rawElapsedMs,
@@ -223,22 +283,59 @@ public final class PhysicsOverloadPolicy {
                 final int sustainTicks,
                 final int maxDivisor
         ) {
+            return recordMeasuredStep(rawElapsedMs, 1, 1, alertMs, protectMs, sustainTicks, maxDivisor);
+        }
+
+        /**
+         * Updates rolling wall-clock EMA and substep-normalized EMA, then evaluates tier transitions
+         * using hysteresis and minimum tier dwell time.
+         *
+         * <p>When {@link Tier#SUBSTEP_REDUCED} drops substeps from e.g. 2 to 1, raw step duration
+         * roughly halves even though the underlying physics scene has not become lighter. Comparing
+         * {@code SUBSTEP_REDUCED -> NORMAL} recovery against {@code max(emaMs, normalizedEmaMs)}
+         * eliminates self-induced ping-pong oscillation while keeping escalation decisions based on
+         * truthful wall-clock {@code emaMs}.
+         *
+         * <p>Note: only called on ticks where physics actually executed (never on skipped pacing ticks),
+         * so skipped ticks never artificially drag EMA toward zero and cause oscillation.
+         */
+        public StepDecision recordMeasuredStep(
+                final double rawElapsedMs,
+                final int configuredSubsteps,
+                final int appliedSubsteps,
+                final double alertMs,
+                final double protectMs,
+                final int sustainTicks,
+                final int maxDivisor
+        ) {
             final double elapsedMs = sanitizeNonNegative(rawElapsedMs);
+            final int effConfigured = Math.max(1, configuredSubsteps);
+            final int effApplied = Math.max(1, appliedSubsteps);
+            final double substepScale = effApplied < effConfigured
+                    ? ((double) effConfigured / (double) effApplied)
+                    : 1.0D;
+            final double normalizedSampleMs = elapsedMs * substepScale;
+
             final double effAlertMs = Math.max(1.0D, alertMs);
             final double effProtectMs = Math.max(effAlertMs, protectMs);
             final int effSustain = Math.max(5, sustainTicks);
             final int severeSustain = Math.max(5, effSustain / 2);
             final int recoveryRequired = Math.max(10, effSustain / 2);
+            final int normalRecoveryRequired = Math.max(10, effSustain);
+            final int minNormalDwell = Math.max(15, effSustain);
 
             this.totalStepsMeasured++;
+            this.ticksInCurrentTier++;
             this.lastStepMs = elapsedMs;
             if (elapsedMs > this.peakStepMs) {
                 this.peakStepMs = elapsedMs;
             }
             if (this.totalStepsMeasured == 1L) {
                 this.emaMs = elapsedMs;
+                this.normalizedEmaMs = normalizedSampleMs;
             } else {
                 this.emaMs = EMA_ALPHA * elapsedMs + (1.0D - EMA_ALPHA) * this.emaMs;
+                this.normalizedEmaMs = EMA_ALPHA * normalizedSampleMs + (1.0D - EMA_ALPHA) * this.normalizedEmaMs;
             }
 
             final Tier prev = this.tier;
@@ -259,6 +356,7 @@ public final class PhysicsOverloadPolicy {
                     this.overBudgetStreak = 0;
                 }
             } else if (this.tier == Tier.SUBSTEP_REDUCED) {
+                final double recoveryLoadMs = Math.max(this.emaMs, this.normalizedEmaMs);
                 if (this.emaMs >= effProtectMs) {
                     this.overBudgetStreak++;
                     this.recoveryStreak = 0;
@@ -268,10 +366,10 @@ public final class PhysicsOverloadPolicy {
                         this.overBudgetStreak = 0;
                         escalated = true;
                     }
-                } else if (this.emaMs < effAlertMs * RECOVERY_RATIO) {
+                } else if (recoveryLoadMs < effAlertMs * RECOVERY_RATIO) {
                     this.overBudgetStreak = 0;
                     this.recoveryStreak++;
-                    if (this.recoveryStreak >= recoveryRequired) {
+                    if (this.recoveryStreak >= normalRecoveryRequired && this.ticksInCurrentTier >= minNormalDwell) {
                         this.tier = Tier.NORMAL;
                         this.recoveryStreak = 0;
                         recovered = true;
@@ -314,6 +412,10 @@ public final class PhysicsOverloadPolicy {
                 }
             }
 
+            if (escalated || recovered) {
+                this.ticksInCurrentTier = 0;
+            }
+
             final boolean shouldAlert = escalated || (this.tier != Tier.NORMAL && this.emaMs >= effAlertMs);
             final boolean shouldAutoFreeze = (escalated && this.tier.level() >= Tier.PROTECT_HALF.level())
                     || (this.tier.level() >= Tier.PROTECT_HALF.level() && this.emaMs >= effProtectMs);
@@ -324,15 +426,20 @@ public final class PhysicsOverloadPolicy {
         public void reset() {
             this.tier = Tier.NORMAL;
             this.emaMs = 0.0D;
+            this.normalizedEmaMs = 0.0D;
             this.lastStepMs = 0.0D;
             this.peakStepMs = 0.0D;
             this.overBudgetStreak = 0;
             this.recoveryStreak = 0;
+            this.ticksInCurrentTier = 0;
             this.tickCounter = 0L;
             this.totalStepsMeasured = 0L;
             this.totalStepsSkipped = 0L;
             this.totalSubstepCaps = 0L;
             this.lastAlertTick = Long.MIN_VALUE / 4L;
+            this.lastAlertTier = Tier.NORMAL;
+            this.lastOpAlertTick = Long.MIN_VALUE / 4L;
+            this.lastOpAlertTier = Tier.NORMAL;
             this.lastFreezeTick = Long.MIN_VALUE / 4L;
         }
     }

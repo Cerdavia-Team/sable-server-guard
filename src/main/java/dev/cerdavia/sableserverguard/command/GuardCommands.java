@@ -198,15 +198,16 @@ public final class GuardCommands {
             printedDims++;
             final PhysicsOverloadPolicy.Tier tier = state != null ? state.tracker.tier() : PhysicsOverloadPolicy.Tier.NORMAL;
             final double ema = state != null ? state.tracker.emaMs() : 0.0D;
+            final double normEma = state != null ? state.tracker.normalizedEmaMs() : 0.0D;
             final double last = state != null ? state.tracker.lastStepMs() : 0.0D;
             final double peak = state != null ? state.tracker.peakStepMs() : 0.0D;
             final long skipped = state != null ? state.tracker.totalStepsSkipped() : 0L;
             final long caps = state != null ? state.tracker.totalSubstepCaps() : 0L;
             final int divisor = tier.effectiveDivisor(cfg.physicsMaxStepDivisor());
             source.sendSuccess(() -> Component.literal(String.format(
-                    "  [%s] tier=%s (1/%dx) | stepMs: ema=%.2f, last=%.2f, peak=%.2f | skipped=%d, caps=%d | loadedSubLevels=%d",
+                    "  [%s] tier=%s (1/%dx) | stepMs: ema=%.2f (norm=%.2f), last=%.2f, peak=%.2f | skipped=%d, caps=%d | loadedSubLevels=%d",
                     level.dimension().location(),
-                    tier, divisor, ema, last, peak, skipped, caps, ranked.size()
+                    tier, divisor, ema, normEma, last, peak, skipped, caps, ranked.size()
             )), false);
 
             final int limit = Math.min(8, ranked.size());

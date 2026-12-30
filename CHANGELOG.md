@@ -2,6 +2,14 @@
 
 All notable changes to **Sable Server Guard** are documented in this file.
 
+## [1.3.1] - 2026-12-30
+
+### Fixed
+- **Eliminated `SUBSTEP_REDUCED` <-> `NORMAL` physics watchdog ping-pong oscillation (`PhysicsOverloadPolicy`, `PhysicsOverloadGuard`, `SubLevelPhysicsSystemGuardMixin`)**:
+  - Tracked a substep-normalized rolling EMA (`normalizedEmaMs`, scaling measured step time by `configuredSubsteps / appliedSubsteps`) alongside wall-clock `emaMs`, and gated `SUBSTEP_REDUCED -> NORMAL` recovery on `max(emaMs, normalizedEmaMs) < alertMs * RECOVERY_RATIO` with full `sustainTicks` recovery streak and minimum tier dwell time so halving substeps (`2 -> 1`) no longer causes false recovery and 4-second oscillation loops.
+  - Enforced cooldown rate-limiting on repeated same-tier watchdog alerts (`10 s`) and OP chat notifications (`30 s`) while preserving immediate alerts on genuine upward escalations (`PROTECT_HALF` / `PROTECT_QUARTER`).
+  - Added `norm=<ms>` to `/sableguard physics` and watchdog log lines, plus regression unit tests covering substep-normalized anti-oscillation and alert cooldown behavior.
+
 ## [1.3.0] - 2026-12-29
 
 - Move seven server hooks from Cerdavia Perf Hotfix into Guard, with per-hook fallback for old installations.

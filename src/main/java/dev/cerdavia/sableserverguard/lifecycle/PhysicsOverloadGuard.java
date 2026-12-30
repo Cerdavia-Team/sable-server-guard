@@ -43,6 +43,7 @@ import org.slf4j.LoggerFactory;
 public final class PhysicsOverloadGuard {
     private static final Logger LOGGER = LoggerFactory.getLogger("SableServerGuard");
     private static final long ALERT_COOLDOWN_TICKS = 200L; // 10 seconds
+    private static final long OP_ALERT_COOLDOWN_TICKS = 600L; // 30 seconds
     private static final double NEARBY_PLAYER_RADIUS_SQ = 48.0D * 48.0D;
 
     private static final ConcurrentHashMap<ResourceKey<Level>, DimensionState> DIMENSIONS = new ConcurrentHashMap<>();
@@ -50,9 +51,13 @@ public final class PhysicsOverloadGuard {
     private PhysicsOverloadGuard() {
     }
 
-    public record TickPlan(boolean skipTick, int originalSubsteps, boolean substepReduced) {
-        public static final TickPlan RUN_NORMAL = new TickPlan(false, -1, false);
-        public static final TickPlan SKIP = new TickPlan(true, -1, false);
+    public record TickPlan(boolean skipTick, int originalSubsteps, int appliedSubsteps, boolean substepReduced) {
+        public static final TickPlan RUN_NORMAL = new TickPlan(false, 1, 1, false);
+        public static final TickPlan SKIP = new TickPlan(true, 1, 0, false);
+
+        public TickPlan(final boolean skipTick, final int originalSubsteps, final boolean substepReduced) {
+            this(skipTick, originalSubsteps, substepReduced ? 1 : Math.max(1, originalSubsteps), substepReduced);
+        }
     }
 
     public record RankedSuspect(
@@ -179,16 +184,16 @@ public final class PhysicsOverloadGuard {
             GuardDiagnostics.recordPhysicsStepSkip();
             return TickPlan.SKIP;
         }
+        final int orig = config != null ? Math.max(1, config.substepsPerTick) : 1;
         if (config != null && config.substepsPerTick > 1) {
             final int targetSubsteps = state.tracker.effectiveSubsteps(config.substepsPerTick);
             if (targetSubsteps < config.substepsPerTick) {
-                final int orig = config.substepsPerTick;
                 config.substepsPerTick = targetSubsteps;
                 GuardDiagnostics.recordPhysicsSubstepDrop();
-                return new TickPlan(false, orig, true);
+                return new TickPlan(false, orig, targetSubsteps, true);
             }
         }
-        return TickPlan.RUN_NORMAL;
+        return orig == 1 ? TickPlan.RUN_NORMAL : new TickPlan(false, orig, orig, false);
     }
 
     public static boolean shouldCapRemainingSubsteps(final ServerLevel level, final double substepElapsedMs) {
@@ -212,6 +217,17 @@ public final class PhysicsOverloadGuard {
             final PhysicsPipeline pipeline,
             final double totalElapsedMs
     ) {
+        afterPhysicsTick(level, container, pipeline, totalElapsedMs, 1, 1);
+    }
+
+    public static void afterPhysicsTick(
+            final ServerLevel level,
+            final ServerSubLevelContainer container,
+            final PhysicsPipeline pipeline,
+            final double totalElapsedMs,
+            final int configuredSubsteps,
+            final int appliedSubsteps
+    ) {
         if (level == null) {
             return;
         }
@@ -223,6 +239,8 @@ public final class PhysicsOverloadGuard {
         try {
             final PhysicsOverloadPolicy.StepDecision decision = state.tracker.recordMeasuredStep(
                     totalElapsedMs,
+                    configuredSubsteps,
+                    appliedSubsteps,
                     cfg.physicsAlertMs(),
                     cfg.physicsProtectMs(),
                     cfg.physicsSustainTicks(),
@@ -235,22 +253,28 @@ public final class PhysicsOverloadGuard {
 
             if (recovered && decision.currentTier() == PhysicsOverloadPolicy.Tier.NORMAL) {
                 LOGGER.info(
-                        "[PhysicsWatchdog] Dimension {} physics recovered to NORMAL (ema={}ms, last={}ms)",
+                        "[PhysicsWatchdog] Dimension {} physics recovered to NORMAL (ema={}ms, normEma={}ms, last={}ms)",
                         level.dimension().location(),
                         fmt1(decision.emaMs()),
+                        fmt1(state.tracker.normalizedEmaMs()),
                         fmt1(totalElapsedMs)
                 );
                 return;
             }
 
             if (decision.shouldAlert() || decision.shouldAutoFreeze()) {
-                final boolean emitAlert;
-                if (escalated) {
-                    state.tracker.markAlertEmitted(gameTime);
-                    emitAlert = true;
-                } else {
-                    emitAlert = state.tracker.canEmitAlert(gameTime, ALERT_COOLDOWN_TICKS);
-                }
+                final boolean emitAlert = state.tracker.shouldEmitWatchdogAlert(
+                        gameTime,
+                        decision.currentTier(),
+                        escalated,
+                        ALERT_COOLDOWN_TICKS
+                );
+                final boolean notifyOps = state.tracker.shouldNotifyOps(
+                        gameTime,
+                        decision.currentTier(),
+                        escalated,
+                        OP_ALERT_COOLDOWN_TICKS
+                );
                 final boolean tryAutoFreeze;
                 if (cfg.physicsAutoFreezeSuspects() && decision.shouldAutoFreeze()) {
                     if (escalated && decision.currentTier().level() >= PhysicsOverloadPolicy.Tier.PROTECT_HALF.level()) {
@@ -263,11 +287,11 @@ public final class PhysicsOverloadGuard {
                     tryAutoFreeze = false;
                 }
 
-                if (emitAlert || tryAutoFreeze) {
+                if (emitAlert || notifyOps || tryAutoFreeze) {
                     final List<RankedSuspect> ranked = rankSuspects(level, container, state, gameTime);
-                    if (emitAlert) {
+                    if (emitAlert || notifyOps) {
                         GuardDiagnostics.recordPhysicsWatchdogAlert();
-                        emitWatchdogAlert(level, state, decision, cfg, ranked);
+                        emitWatchdogAlert(level, state, decision, cfg, ranked, notifyOps);
                     }
                     if (tryAutoFreeze && !ranked.isEmpty()) {
                         applyAutoSoftFreeze(level, pipeline, decision, cfg, ranked, gameTime);
@@ -374,7 +398,8 @@ public final class PhysicsOverloadGuard {
             final DimensionState state,
             final PhysicsOverloadPolicy.StepDecision decision,
             final SableGuardConfig cfg,
-            final List<RankedSuspect> ranked
+            final List<RankedSuspect> ranked,
+            final boolean notifyOps
     ) {
         final int divisor = decision.currentTier().effectiveDivisor(cfg.physicsMaxStepDivisor());
         final StringBuilder sb = new StringBuilder();
@@ -387,11 +412,12 @@ public final class PhysicsOverloadGuard {
             sb.append(formatSuspectShort(rs));
         }
         LOGGER.warn(
-                "[PhysicsWatchdog] {} tier={}->{}, ema={}ms, last={}ms, divisor=1/{}x, subLevels={}, colPairs={}, suspects=[{}]",
+                "[PhysicsWatchdog] {} tier={}->{}, ema={}ms, normEma={}ms, last={}ms, divisor=1/{}x, subLevels={}, colPairs={}, suspects=[{}]",
                 level.dimension().location(),
                 decision.previousTier(),
                 decision.currentTier(),
                 fmt1(decision.emaMs()),
+                fmt1(state.tracker.normalizedEmaMs()),
                 fmt1(state.tracker.lastStepMs()),
                 divisor,
                 ranked.size(),
@@ -411,8 +437,8 @@ public final class PhysicsOverloadGuard {
             notifyNearbyPlayers(level, top.input().x(), top.input().y(), top.input().z(), msg, true);
         }
 
-        // Notify online OPs on tier escalation
-        if (decision.escalated()) {
+        // Notify online OPs on rate-limited tier escalation (higher tiers pass immediately)
+        if (notifyOps) {
             final MinecraftServer server = level.getServer();
             if (server != null) {
                 final Component opMsg = Component.literal(String.format(

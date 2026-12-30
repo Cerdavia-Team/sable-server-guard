@@ -72,7 +72,14 @@ public abstract class SubLevelPhysicsSystemGuardMixin {
             }
         }
         final double elapsedMs = (System.nanoTime() - startNs) / 1_000_000.0D;
-        PhysicsOverloadGuard.afterPhysicsTick(this.level, container, this.pipeline, elapsedMs);
+        PhysicsOverloadGuard.afterPhysicsTick(
+                this.level,
+                container,
+                this.pipeline,
+                elapsedMs,
+                plan.originalSubsteps(),
+                plan.appliedSubsteps()
+        );
     }
 
     @WrapOperation(
