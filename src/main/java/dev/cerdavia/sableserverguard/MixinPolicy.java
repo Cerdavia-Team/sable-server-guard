@@ -45,6 +45,10 @@ public final class MixinPolicy {
             LIFECYCLE_PREFIX + "RapierRopeHandleGuardMixin"
     );
 
+    private static final Set<String> AEROWORKS_ONLY_MIXINS = Set.of(
+            LIFECYCLE_PREFIX + "AeroworksGyroscopeGuardMixin"
+    );
+
     private MixinPolicy() {
     }
 
@@ -115,6 +119,30 @@ public final class MixinPolicy {
             final boolean artOfForgingPresent,
             final boolean rapierPresent
     ) {
+        return shouldApply(
+                mixinClassName,
+                config,
+                sableBetterTpsPresent,
+                simulatedPresent,
+                createPresent,
+                aeronauticsPresent,
+                artOfForgingPresent,
+                rapierPresent,
+                true
+        );
+    }
+
+    public static boolean shouldApply(
+            final String mixinClassName,
+            final SableGuardConfig config,
+            final boolean sableBetterTpsPresent,
+            final boolean simulatedPresent,
+            final boolean createPresent,
+            final boolean aeronauticsPresent,
+            final boolean artOfForgingPresent,
+            final boolean rapierPresent,
+            final boolean aeroworksPresent
+    ) {
         if (mixinClassName.startsWith(AVIATION_PREFIX)) {
             if (!config.aviationGuardsEnabled()) return false;
             if (mixinClassName.equals(AVIATION_PREFIX + "SablePhysicsChunkTicketManagerMixin")) {
@@ -123,6 +151,9 @@ public final class MixinPolicy {
             return simulatedPresent && createPresent;
         }
         if (RAPIER_ONLY_MIXINS.contains(mixinClassName) && !rapierPresent) {
+            return false;
+        }
+        if (AEROWORKS_ONLY_MIXINS.contains(mixinClassName) && !aeroworksPresent) {
             return false;
         }
         if (SIMULATED_ONLY_MIXINS.contains(mixinClassName) && !simulatedPresent) {

@@ -152,6 +152,33 @@ public final class PhysicsOverloadPolicy {
     }
 
     /**
+     * Identifies an unmanned, powered sub-level (active force groups left on with no nearby players)
+     * that is physically wedged against terrain or another body ({@code v < 0.05, w < 0.05,
+     * forceGroups > 0, col >= minCollisions, !hasNearbyPlayer}), burning Rapier solver CPU while
+     * nobody is aboard or nearby.
+     */
+    public static boolean isUnmannedPoweredJamSample(
+            final double linearSpeed,
+            final double angularSpeed,
+            final int activeForceGroups,
+            final int collisionCount,
+            final int minCollisions,
+            final boolean hasNearbyPlayer,
+            final boolean alreadyFrozen
+    ) {
+        if (alreadyFrozen || hasNearbyPlayer || activeForceGroups <= 0) {
+            return false;
+        }
+        final int threshold = Math.max(4, minCollisions);
+        if (collisionCount < threshold) {
+            return false;
+        }
+        final double lin = sanitizeNonNegative(linearSpeed);
+        final double ang = sanitizeNonNegative(angularSpeed);
+        return lin < STATIONARY_JAM_MAX_LINEAR_SPEED && ang < STATIONARY_JAM_MAX_ANGULAR_SPEED;
+    }
+
+    /**
      * Tracks per-sublevel consecutive stationary-jam ticks cleanly without Minecraft dependencies.
      */
     public static final class StationaryJamTracker {

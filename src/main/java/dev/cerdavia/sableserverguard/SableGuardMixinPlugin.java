@@ -22,6 +22,7 @@ public final class SableGuardMixinPlugin implements IMixinConfigPlugin {
     private static volatile boolean aeronauticsDetected;
     private static volatile boolean artOfForgingDetected;
     private static volatile boolean rapierDetected;
+    private static volatile boolean aeroworksDetected;
     private static final CopyOnWriteArrayList<String> APPLIED_MIXINS = new CopyOnWriteArrayList<>();
     private static final CopyOnWriteArrayList<String> SKIPPED_MIXINS = new CopyOnWriteArrayList<>();
 
@@ -33,6 +34,7 @@ public final class SableGuardMixinPlugin implements IMixinConfigPlugin {
         aeronauticsDetected = detectAeronautics();
         artOfForgingDetected = detectArtOfForging();
         rapierDetected = detectRapier();
+        aeroworksDetected = detectAeroworks();
         final SableGuardConfig config = ConfigManager.get();
         if (sableBetterTpsDetected && config.yieldToSableBetterTps()) {
             LOGGER.info("Detected SableBetterTPS; overlapping container/holding-map/collision-prune mixins will yield cleanly");
@@ -49,7 +51,8 @@ public final class SableGuardMixinPlugin implements IMixinConfigPlugin {
                 createDetected,
                 aeronauticsDetected,
                 artOfForgingDetected,
-                rapierDetected
+                rapierDetected,
+                aeroworksDetected
         );
         final String shortName = MixinPolicy.shortName(mixinClassName);
         if (apply) {
@@ -152,6 +155,13 @@ public final class SableGuardMixinPlugin implements IMixinConfigPlugin {
         return detectModOrClass(
                 "sable_rapier",
                 "dev/ryanhcode/sable/physics/impl/rapier/RapierPhysicsPipeline.class"
+        );
+    }
+
+    private static boolean detectAeroworks() {
+        return detectModOrClass(
+                "aeroworks",
+                "com/mred231/aeroworks/content/gyroscope/GyroscopeController.class"
         );
     }
 

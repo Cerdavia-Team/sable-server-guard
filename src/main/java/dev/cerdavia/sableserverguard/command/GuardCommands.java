@@ -127,7 +127,7 @@ public final class GuardCommands {
         }
 
         source.sendSuccess(() -> Component.literal(String.format(
-                "  生命周期与可选防护计数: 失效方块实体=%d, 重复移除忽略=%d, 旧引用拦截=%d, 孤儿索引清理=%d, 热图分裂中止=%d, 异常槽位隔离=%d, 失效刚体拦截=%d, 虚空子世界冻结=%d, 软限高缓冲=%d, 组装包围盒同步=%d, 零包围盒修复=%d, 误卸载拦截=%d, 抖动退避=%d(跳过=%d), DSYNC剥离=%d, 僵尸皮搋清理=%d, 物理看门狗告警=%d(单子步降档=%d, 步频跳过=%d, 单步截断=%d, 柔和冻结=%d, 停泊穿模冻结=%d, 重入延迟防死锁=%d), 龙息递归拦截=%d, 药水云超限丢弃=%d | 警告LRU=%d/%d",
+                "  生命周期与可选防护计数: 失效方块实体=%d, 重复移除忽略=%d, 旧引用拦截=%d, 孤儿索引清理=%d, 热图分裂中止=%d, 异常槽位隔离=%d, 失效刚体拦截=%d, 虚空子世界冻结=%d, 软限高缓冲=%d, 组装包围盒同步=%d, 零包围盒修复=%d, 误卸载拦截=%d, 抖动退避=%d(跳过=%d), DSYNC剥离=%d, 僵尸皮搋清理=%d, 物理看门狗告警=%d(单子步降档=%d, 步频跳过=%d, 单步截断=%d, 柔和冻结=%d, 停泊穿模冻结=%d, 无人带动力冻结=%d/唤醒=%d, 重入延迟防死锁=%d), 陀螺仪卡死修复=%d, 龙息递归拦截=%d, 药水云超限丢弃=%d | 警告LRU=%d/%d",
                 snap.staleBlockEntityStops(),
                 snap.idempotentRemovalSkips(),
                 snap.staleRemovalRefusals(),
@@ -150,7 +150,10 @@ public final class GuardCommands {
                 snap.physicsSubstepCaps(),
                 snap.physicsSoftFreezes(),
                 snap.physicsStationaryJamFreezes(),
+                snap.physicsUnmannedPoweredJamFreezes(),
+                snap.physicsUnmannedPoweredJamWakes(),
                 snap.reentrantPhysicsOpsDeferred(),
+                snap.gyroscopeStallsPrevented(),
                 snap.dragonMistRecursionBlocks(),
                 snap.areaEffectCloudCapDrops(),
                 snap.trackedWarningKeys(),
@@ -178,7 +181,7 @@ public final class GuardCommands {
         final MinecraftServer server = source.getServer();
         final SableGuardConfig cfg = ConfigManager.get();
         source.sendSuccess(() -> Component.literal(String.format(
-                "[SableGuard Physics] 看门狗=%s (alert=%.1fms, protect=%.1fms, sustain=%dt, singleCap=%.1fms, autoFreeze=%s/%dt, maxDiv=1/%dx, stationaryJam=%s[col>=%d,%dt->%dt])",
+                "[SableGuard Physics] 看门狗=%s (alert=%.1fms, protect=%.1fms, sustain=%dt, singleCap=%.1fms, autoFreeze=%s/%dt, maxDiv=1/%dx, stationaryJam=%s[col>=%d,%dt->%dt], unmannedPoweredJam=%s[col>=%d,%dt->%dt,r=%.0fm])",
                 cfg.isPhysicsWatchdogActive(),
                 cfg.physicsAlertMs(),
                 cfg.physicsProtectMs(),
@@ -190,7 +193,12 @@ public final class GuardCommands {
                 cfg.isStationaryJamGuardActive(),
                 cfg.physicsStationaryJamMinCollisions(),
                 cfg.physicsStationaryJamSustainTicks(),
-                cfg.physicsStationaryJamSoftFreezeTicks()
+                cfg.physicsStationaryJamSoftFreezeTicks(),
+                cfg.isUnmannedPoweredJamGuardActive(),
+                cfg.physicsUnmannedPoweredJamMinCollisions(),
+                cfg.physicsUnmannedPoweredJamSustainTicks(),
+                cfg.physicsUnmannedPoweredJamSoftFreezeTicks(),
+                cfg.physicsUnmannedPoweredJamPlayerRadius()
         )), false);
 
         int printedDims = 0;
@@ -340,6 +348,7 @@ public final class GuardCommands {
         for (final PhysicsOverloadGuard.DimensionState state : PhysicsOverloadGuard.allStates().values()) {
             state.tracker.reset();
             state.stationaryJamTracker.reset();
+            state.unmannedPoweredJamTracker.reset();
         }
         source.sendSuccess(() -> Component.literal("[SableServerGuard] 已重置统计计数、物理看门狗状态与告警限流缓存。"), true);
         return 1;

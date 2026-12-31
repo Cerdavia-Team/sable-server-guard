@@ -48,6 +48,9 @@ public final class GuardDiagnostics {
     private static final LongAdder PHYSICS_SOFT_FREEZES = new LongAdder();
     private static final LongAdder PHYSICS_SUBSTEP_CAPS = new LongAdder();
     private static final LongAdder PHYSICS_STATIONARY_JAM_FREEZES = new LongAdder();
+    private static final LongAdder PHYSICS_UNMANNED_POWERED_JAM_FREEZES = new LongAdder();
+    private static final LongAdder PHYSICS_UNMANNED_POWERED_JAM_WAKES = new LongAdder();
+    private static final LongAdder GYROSCOPE_STALLS_PREVENTED = new LongAdder();
     private static final LongAdder REENTRANT_PHYSICS_OPS_DEFERRED = new LongAdder();
 
     // Collision guard circuit-breaker counters (cold anomaly paths, always tracked)
@@ -210,6 +213,18 @@ public final class GuardDiagnostics {
         PHYSICS_STATIONARY_JAM_FREEZES.increment();
     }
 
+    public static void recordPhysicsUnmannedPoweredJamFreeze() {
+        PHYSICS_UNMANNED_POWERED_JAM_FREEZES.increment();
+    }
+
+    public static void recordPhysicsUnmannedPoweredJamWake() {
+        PHYSICS_UNMANNED_POWERED_JAM_WAKES.increment();
+    }
+
+    public static void recordGyroscopeStallPrevented() {
+        GYROSCOPE_STALLS_PREVENTED.increment();
+    }
+
     public static void recordReentrantPhysicsOpDeferred() {
         REENTRANT_PHYSICS_OPS_DEFERRED.increment();
     }
@@ -294,6 +309,9 @@ public final class GuardDiagnostics {
                 PHYSICS_SOFT_FREEZES.sum(),
                 PHYSICS_SUBSTEP_CAPS.sum(),
                 PHYSICS_STATIONARY_JAM_FREEZES.sum(),
+                PHYSICS_UNMANNED_POWERED_JAM_FREEZES.sum(),
+                PHYSICS_UNMANNED_POWERED_JAM_WAKES.sum(),
+                GYROSCOPE_STALLS_PREVENTED.sum(),
                 REENTRANT_PHYSICS_OPS_DEFERRED.sum(),
                 COLLISION_NON_FINITE_TRIPS.sum(),
                 COLLISION_SPEED_LIMIT_TRIPS.sum(),
@@ -336,6 +354,9 @@ public final class GuardDiagnostics {
         PHYSICS_SOFT_FREEZES.reset();
         PHYSICS_SUBSTEP_CAPS.reset();
         PHYSICS_STATIONARY_JAM_FREEZES.reset();
+        PHYSICS_UNMANNED_POWERED_JAM_FREEZES.reset();
+        PHYSICS_UNMANNED_POWERED_JAM_WAKES.reset();
+        GYROSCOPE_STALLS_PREVENTED.reset();
         REENTRANT_PHYSICS_OPS_DEFERRED.reset();
         COLLISION_NON_FINITE_TRIPS.reset();
         COLLISION_SPEED_LIMIT_TRIPS.reset();
@@ -375,6 +396,9 @@ public final class GuardDiagnostics {
             long physicsSoftFreezes,
             long physicsSubstepCaps,
             long physicsStationaryJamFreezes,
+            long physicsUnmannedPoweredJamFreezes,
+            long physicsUnmannedPoweredJamWakes,
+            long gyroscopeStallsPrevented,
             long reentrantPhysicsOpsDeferred,
             long collisionNonFiniteTrips,
             long collisionSpeedLimitTrips,

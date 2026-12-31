@@ -70,6 +70,7 @@ final class SableGuardMixinPluginTest {
     private static final String RAPIER_ROPE = MixinPolicy.LIFECYCLE_PREFIX + "RapierRopeHandleGuardMixin";
     private static final String COMPANION = MixinPolicy.LIFECYCLE_PREFIX + "ActiveSableCompanionGuardMixin";
     private static final String PLUNGER = MixinPolicy.LIFECYCLE_PREFIX + "LaunchedPlungerEntityGuardMixin";
+    private static final String AEROWORKS_GYRO = MixinPolicy.LIFECYCLE_PREFIX + "AeroworksGyroscopeGuardMixin";
     private static final String LODESTONE_CHUNK = MixinPolicy.CHUNK_PREFIX + "SimulatedLodestoneChunkGuardMixin";
     private static final String CREATE_CONTRAPTION_CHUNK = MixinPolicy.CHUNK_PREFIX + "CreateControlledContraptionChunkGuardMixin";
     private static final String AERO_PROPELLER_CHUNK = MixinPolicy.CHUNK_PREFIX + "AeronauticsPropellerChunkGuardMixin";
@@ -115,6 +116,8 @@ final class SableGuardMixinPluginTest {
         assertFalse(MixinPolicy.shouldApply(RAPIER_PIPELINE, cfg, false, false, false, false, false, false));
         assertTrue(MixinPolicy.shouldApply(RAPIER_ROPE, cfg, false, false, false, false, false, true));
         assertFalse(MixinPolicy.shouldApply(RAPIER_ROPE, cfg, false, false, false, false, false, false));
+        assertTrue(MixinPolicy.shouldApply(AEROWORKS_GYRO, cfg, false, false, false, false, false, false, true));
+        assertFalse(MixinPolicy.shouldApply(AEROWORKS_GYRO, cfg, false, false, false, false, false, false, false));
         assertTrue(MixinPolicy.shouldApply(COMPANION, cfg, false, false, false, false, false));
     }
 

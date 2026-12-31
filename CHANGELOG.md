@@ -2,6 +2,19 @@
 
 All notable changes to **Sable Server Guard** are documented in this file.
 
+## [1.3.4] - 2026-12-31
+
+### Fixed
+- **Fixed `Create: Aeroworks` gyroscope permanent stall under single-substep / capped-substep physics (`AeroworksGyroscopeGuardMixin`, `PhysicsSubstepTracker`, `SubLevelPhysicsSystemGuardMixin`)**:
+  - Upstream `GyroscopeController#step` deduplicates multiple gyroscopes on the same sub-level via `if (partial == this.lastTickedPartial) return;`, where `partial = (currentSubstep + 1) / substepsPerTick`. Whenever `substepsPerTick == 1` (during `PhysicsOverloadPolicy.Tier.SUBSTEP_REDUCED` or user configuration) or after a single-substep cap skips remaining substeps, `partial` repeats the exact same value (`1.0` or `0.5`) across consecutive ticks, causing `GyroscopeController#step` to return early forever and leaving airship gyroscopes permanently stuck at `Unstable / 0%` even after re-placing or re-assembling.
+  - Added a monotonic `PhysicsSubstepTracker` sequence incremented at `SubLevelPhysicsSystem#tickPipelinePhysics` and an optional `@Pseudo` mixin on `GyroscopeController#step` (automatically skipped when `aeroworks` is absent; zero compile-time dependency) that resets `lastTickedPartial = -1.0` on each new physics tick, preserving exact multi-gyroscope per-substep deduplication while restoring full stabilization at any substep count.
+
+### Added
+- **Unmanned powered jammed sub-level auto soft-freeze (`PhysicsOverloadPolicy`, `PhysicsOverloadGuard`, `PhysicsFrozenSubLevelAccess`, `ServerSubLevelGuardMixin`)**:
+  - Detects unmanned sub-levels with active force groups left running while wedged against terrain or another body (`v < 0.05`, `w < 0.05`, `forceGroups > 0`, `col >= 32`, no player within `48 m` for `120` consecutive ticks = `6 s`) and applies a non-destructive `600`-tick (`30 s`) soft-freeze before the ship can push dimension-wide physics into Tier 2.
+  - Instantly and losslessly unfreezes the sub-level whenever any player approaches within `unmannedPoweredJamPlayerRadius` (`48 m`) or when any block inside the sub-level's plot changes (configurable & hot-reloadable under `[physicsWatchdog]`).
+  - Added `无人带动力冻结/唤醒` and `陀螺仪卡死修复` counters to `/sableguard status` and unmanned powered jam parameters to `/sableguard physics`.
+
 ## [1.3.3] - 2026-12-31
 
 ### Fixed

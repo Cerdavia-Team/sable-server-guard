@@ -127,6 +127,16 @@ public final class ConfigManager {
                 "Consecutive ticks a stationary sub-level must stay at/above stationaryJamMinCollisions before targeted soft-freeze [10..1200] (default 60 = 3s).");
         dirty |= ensureDefault(physicsWatchdog, "stationaryJamSoftFreezeTicks", defaults.physicsStationaryJamSoftFreezeTicks(),
                 "Duration in ticks of a stationary-jam targeted soft-freeze before probing recovery [40..6000] (default 200 = 10s).");
+        dirty |= ensureDefault(physicsWatchdog, "unmannedPoweredJamGuardEnabled", defaults.physicsUnmannedPoweredJamGuardEnabled(),
+                "Targeted non-destructive soft-freeze for unmanned powered sub-levels (v<0.05, w<0.05, forceGroups>0, no nearby player) that continuously grind against terrain/bodies; immediately unfreezes when a player approaches within unmannedPoweredJamPlayerRadius or a plot block changes (hot-reloadable).");
+        dirty |= ensureDefault(physicsWatchdog, "unmannedPoweredJamMinCollisions", defaults.physicsUnmannedPoweredJamMinCollisions(),
+                "Minimum per-tick Rapier collision pairs on an unmanned powered sub-level to count toward soft-freeze [4..1000] (default 32).");
+        dirty |= ensureDefault(physicsWatchdog, "unmannedPoweredJamSustainTicks", defaults.physicsUnmannedPoweredJamSustainTicks(),
+                "Consecutive ticks an unmanned powered sub-level must stay jammed before targeted soft-freeze [10..1200] (default 120 = 6s).");
+        dirty |= ensureDefault(physicsWatchdog, "unmannedPoweredJamSoftFreezeTicks", defaults.physicsUnmannedPoweredJamSoftFreezeTicks(),
+                "Duration in ticks of an unmanned powered-jam targeted soft-freeze before probing recovery [40..6000] (default 600 = 30s).");
+        dirty |= ensureDefault(physicsWatchdog, "unmannedPoweredJamPlayerRadius", defaults.physicsUnmannedPoweredJamPlayerRadius(),
+                "Player distance in blocks within which a powered sub-level is considered manned (exempt from unmanned soft-freeze and instantaneously unfrozen upon player approach) [8.0..256.0] (default 48.0).");
 
         final CommentedConfig chunkLeakGuard = ensureSection(root, "chunkLeakGuard",
                 "Non-loading chunk read guards that prevent perpetual Ticket[unknown 33] (23x23 = 529 chunk) leaks in Create / Simulated / Aeronautics.");
@@ -202,6 +212,11 @@ public final class ConfigManager {
                 readInt(physicsWatchdog, "stationaryJamMinCollisions", defaults.physicsStationaryJamMinCollisions()),
                 readInt(physicsWatchdog, "stationaryJamSustainTicks", defaults.physicsStationaryJamSustainTicks()),
                 readInt(physicsWatchdog, "stationaryJamSoftFreezeTicks", defaults.physicsStationaryJamSoftFreezeTicks()),
+                readBoolean(physicsWatchdog, "unmannedPoweredJamGuardEnabled", defaults.physicsUnmannedPoweredJamGuardEnabled()),
+                readInt(physicsWatchdog, "unmannedPoweredJamMinCollisions", defaults.physicsUnmannedPoweredJamMinCollisions()),
+                readInt(physicsWatchdog, "unmannedPoweredJamSustainTicks", defaults.physicsUnmannedPoweredJamSustainTicks()),
+                readInt(physicsWatchdog, "unmannedPoweredJamSoftFreezeTicks", defaults.physicsUnmannedPoweredJamSoftFreezeTicks()),
+                readDouble(physicsWatchdog, "unmannedPoweredJamPlayerRadius", defaults.physicsUnmannedPoweredJamPlayerRadius()),
                 readBoolean(chunkLeakGuard, "enabled", defaults.chunkLeakGuardEnabled()),
                 readBoolean(aviationGuards, "enabled", defaults.aviationGuardsEnabled()),
                 readBoolean(itemIsolation, "enabled", defaults.itemIsolationEnabled()),

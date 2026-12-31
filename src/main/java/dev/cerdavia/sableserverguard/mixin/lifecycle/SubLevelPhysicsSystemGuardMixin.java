@@ -9,6 +9,7 @@ import dev.cerdavia.sableserverguard.config.ConfigManager;
 import dev.cerdavia.sableserverguard.diagnostics.GuardDiagnostics;
 import dev.cerdavia.sableserverguard.lifecycle.BlockChangePhysicsFilter;
 import dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadGuard;
+import dev.cerdavia.sableserverguard.lifecycle.PhysicsSubstepTracker;
 import dev.ryanhcode.sable.api.physics.PhysicsPipeline;
 import dev.ryanhcode.sable.api.physics.object.ArbitraryPhysicsObject;
 import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
@@ -101,6 +102,18 @@ public abstract class SubLevelPhysicsSystemGuardMixin {
                 plan.originalSubsteps(),
                 plan.appliedSubsteps()
         );
+    }
+
+    @Inject(
+            method = "tickPipelinePhysics(Ldev/ryanhcode/sable/api/sublevel/ServerSubLevelContainer;)V",
+            at = @At("HEAD"),
+            require = 1
+    )
+    private void sableGuard$markNewPhysicsTickSequence(
+            final ServerSubLevelContainer container,
+            final CallbackInfo ci
+    ) {
+        PhysicsSubstepTracker.beginPhysicsTick();
     }
 
     @WrapOperation(

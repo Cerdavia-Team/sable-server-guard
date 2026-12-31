@@ -1654,4 +1654,135 @@ public final class SableGuardGameTests {
             ConfigManager.overrideForTests(previous);
         }
     }
+
+    @GameTest(template = "empty", batch = "wave6_guard", timeoutTicks = 120)
+    public static void unmannedPoweredJamAndGyroscopeSingleSubstepGuard(final GameTestHelper helper) {
+        final SableGuardConfig previous = ConfigManager.get();
+        final SableGuardConfig testCfg = new SableGuardConfig(
+                true, true, false, SableGuardConfig.DEFAULT_VOID_FREEZE_DEPTH,
+                true, true, SableGuardConfig.DEFAULT_SOFT_ALTITUDE_CEILING_Y, true, true,
+                true, 12.0D, 18.0D, 40, 25.0D, true, 100, 4,
+                true, 16, 10, 100,
+                true, 16, 10, 200, 48.0D,
+                true, previous.aviationGuardsEnabled(), true, true, true,
+                true, true, SableGuardConfig.DEFAULT_MAX_MOTION_SPEED, true,
+                SableGuardConfig.DEFAULT_MAX_LOCAL_BLOCK_SCAN_VOLUME, false,
+                false, false, SableGuardConfig.DEFAULT_MAX_AREA_EFFECT_CLOUDS_PER_CHUNK,
+                512, 100, true
+        );
+        ConfigManager.overrideForTests(testCfg);
+        GuardDiagnostics.reset();
+        dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadGuard.clearAll();
+
+        final ServerLevel level = helper.getLevel();
+        final ServerSubLevelContainer container = SubLevelContainer.getContainer(level);
+        final var physicsSystem = container.physicsSystem();
+        final var pipeline = physicsSystem.getPipeline();
+
+        final BlockPos shipPos = helper.absolutePos(new BlockPos(2, 3, 2));
+        level.setBlockAndUpdate(shipPos, Blocks.STONE.defaultBlockState());
+        final ServerSubLevel ship = assemble(level, shipPos, List.of(shipPos));
+        ship.setName("UnmannedMotorShip");
+
+        try {
+            // 1. Unmanned powered jammed ship (fg > 0, v < 0.05, w < 0.05, col >= 16, no nearby players)
+            //    must auto soft-freeze without needing dimension EMA >= alertMs.
+            final var propulsionGroup = dev.ryanhcode.sable.api.physics.force.ForceGroups.REGISTRY.iterator().next();
+            ship.getOrCreateQueuedForceGroup(propulsionGroup);
+            ship.latestLinearVelocity.zero();
+            ship.latestAngularVelocity.zero();
+            for (int tick = 0; tick < 12; tick++) {
+                for (int c = 0; c < 20; c++) {
+                    dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadGuard.recordSubLevelCollision(
+                            level, ship.getUniqueId(), 10.0D);
+                }
+                dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadGuard.afterPhysicsTick(
+                        level, container, pipeline, 2.0D);
+            }
+            if (!(ship instanceof dev.cerdavia.sableserverguard.access.PhysicsFrozenSubLevelAccess pf)
+                    || !pf.sableGuard$isPhysicsFrozenNow()
+                    || !pf.sableGuard$isUnmannedPoweredAutoFrozen()) {
+                helper.fail("Expected unmanned powered jammed sub-level to be auto soft-frozen");
+                return;
+            }
+            if (GuardDiagnostics.snapshot().physicsUnmannedPoweredJamFreezes() < 1L) {
+                helper.fail("Expected physicsUnmannedPoweredJamFreezes >= 1, got " + GuardDiagnostics.snapshot());
+                return;
+            }
+
+            // 2. Plot block change immediately unfreezes unmanned powered auto-freeze.
+            final var dummySection = new net.minecraft.world.level.chunk.LevelChunkSection(
+                    level.registryAccess().registryOrThrow(net.minecraft.core.registries.Registries.BIOME));
+            final var plotChunk = ship.getPlot().getLoadedChunks().iterator().next().getChunk();
+            final var plotSectionPos = net.minecraft.core.SectionPos.of(plotChunk.getPos().x, 4, plotChunk.getPos().z);
+            physicsSystem.handleBlockChange(
+                    plotSectionPos, dummySection, 1, 1, 1,
+                    Blocks.STONE.defaultBlockState(), Blocks.STONE.defaultBlockState());
+            if (pf.sableGuard$isPhysicsFrozenNow() || pf.sableGuard$isUnmannedPoweredAutoFrozen()) {
+                helper.fail("Expected plot block change to immediately clear unmanned powered auto-freeze");
+                return;
+            }
+
+            // 3. PhysicsSubstepTracker must advance on every tickPipelinePhysics invocation.
+            final long seqBefore = dev.cerdavia.sableserverguard.lifecycle.PhysicsSubstepTracker.currentPhysicsTickSeq();
+            physicsSystem.tick(container);
+            final long seqAfter = dev.cerdavia.sableserverguard.lifecycle.PhysicsSubstepTracker.currentPhysicsTickSeq();
+            if (seqAfter <= seqBefore) {
+                helper.fail("Expected PhysicsSubstepTracker to advance on physicsSystem.tick, before="
+                        + seqBefore + ", after=" + seqAfter);
+                return;
+            }
+
+            // 4. If Create: Aeroworks is present at runtime, verify AeroworksGyroscopeGuardMixin applies
+            //    and prevents GyroscopeController#step from stalling when partial stays 1.0 across ticks.
+            try {
+                final Class<?> gyroCtrlClass = Class.forName("com.mred231.aeroworks.content.gyroscope.GyroscopeController");
+                if (!SableGuardMixinPlugin.appliedMixins().contains("lifecycle.AeroworksGyroscopeGuardMixin")) {
+                    helper.fail("Aeroworks present but lifecycle.AeroworksGyroscopeGuardMixin was not applied");
+                    return;
+                }
+                final Method tickMethod = gyroCtrlClass.getMethod(
+                        "tick", ServerSubLevel.class, double.class, RigidBodyHandle.class, double.class);
+                final RigidBodyHandle handle = RigidBodyHandle.of(ship);
+                final long stallsBefore = GuardDiagnostics.snapshot().gyroscopeStallsPrevented();
+
+                // Tick A (single-substep partial = 1.0): 1st gyro executes, 2nd gyro deduplicates.
+                dev.cerdavia.sableserverguard.lifecycle.PhysicsSubstepTracker.beginPhysicsTick();
+                tickMethod.invoke(null, ship, 1.0D, handle, 0.05D);
+                tickMethod.invoke(null, ship, 1.0D, handle, 0.05D);
+                final long stallsAfterTickA = GuardDiagnostics.snapshot().gyroscopeStallsPrevented();
+
+                // Tick B (single-substep partial = 1.0 again): 1st gyro must NOT stall (counter increments once),
+                // 2nd gyro on same tick must still deduplicate (counter does NOT increment a second time).
+                dev.cerdavia.sableserverguard.lifecycle.PhysicsSubstepTracker.beginPhysicsTick();
+                tickMethod.invoke(null, ship, 1.0D, handle, 0.05D);
+                final long stallsAfterTickBFirst = GuardDiagnostics.snapshot().gyroscopeStallsPrevented();
+                tickMethod.invoke(null, ship, 1.0D, handle, 0.05D);
+                final long stallsAfterTickBSecond = GuardDiagnostics.snapshot().gyroscopeStallsPrevented();
+
+                if (stallsAfterTickA != stallsBefore
+                        || stallsAfterTickBFirst != stallsBefore + 1L
+                        || stallsAfterTickBSecond != stallsBefore + 1L) {
+                    helper.fail(String.format(
+                            "Unexpected Aeroworks gyroscope single-substep guard counts: before=%d, afterA=%d, afterB1=%d, afterB2=%d",
+                            stallsBefore, stallsAfterTickA, stallsAfterTickBFirst, stallsAfterTickBSecond));
+                    return;
+                }
+            } catch (final ClassNotFoundException ignored) {
+                // Aeroworks not installed in this GameTest runtime; skip optional runtime assertion.
+            } catch (final ReflectiveOperationException ex) {
+                helper.fail("Failed reflecting Aeroworks GyroscopeController: " + ex);
+                return;
+            }
+
+            helper.succeed();
+        } finally {
+            if (!ship.isRemoved()) {
+                container.removeSubLevel(ship, SubLevelRemovalReason.REMOVED);
+            }
+            container.processSubLevelRemovals();
+            dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadGuard.clearAll();
+            ConfigManager.overrideForTests(previous);
+        }
+    }
 }

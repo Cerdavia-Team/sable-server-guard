@@ -22,6 +22,11 @@ public record SableGuardConfig(
         int physicsStationaryJamMinCollisions,
         int physicsStationaryJamSustainTicks,
         int physicsStationaryJamSoftFreezeTicks,
+        boolean physicsUnmannedPoweredJamGuardEnabled,
+        int physicsUnmannedPoweredJamMinCollisions,
+        int physicsUnmannedPoweredJamSustainTicks,
+        int physicsUnmannedPoweredJamSoftFreezeTicks,
+        double physicsUnmannedPoweredJamPlayerRadius,
         boolean chunkLeakGuardEnabled,
         boolean aviationGuardsEnabled,
         boolean itemIsolationEnabled,
@@ -101,6 +106,22 @@ public record SableGuardConfig(
     public static final int MAX_STATIONARY_JAM_SOFT_FREEZE_TICKS = 6_000;
     public static final int DEFAULT_STATIONARY_JAM_SOFT_FREEZE_TICKS = 200;
 
+    public static final int MIN_UNMANNED_POWERED_JAM_COLLISIONS = 4;
+    public static final int MAX_UNMANNED_POWERED_JAM_COLLISIONS = 1_000;
+    public static final int DEFAULT_UNMANNED_POWERED_JAM_COLLISIONS = 32;
+
+    public static final int MIN_UNMANNED_POWERED_JAM_SUSTAIN_TICKS = 10;
+    public static final int MAX_UNMANNED_POWERED_JAM_SUSTAIN_TICKS = 1_200;
+    public static final int DEFAULT_UNMANNED_POWERED_JAM_SUSTAIN_TICKS = 120;
+
+    public static final int MIN_UNMANNED_POWERED_JAM_SOFT_FREEZE_TICKS = 40;
+    public static final int MAX_UNMANNED_POWERED_JAM_SOFT_FREEZE_TICKS = 6_000;
+    public static final int DEFAULT_UNMANNED_POWERED_JAM_SOFT_FREEZE_TICKS = 600;
+
+    public static final double MIN_UNMANNED_POWERED_JAM_PLAYER_RADIUS = 8.0D;
+    public static final double MAX_UNMANNED_POWERED_JAM_PLAYER_RADIUS = 256.0D;
+    public static final double DEFAULT_UNMANNED_POWERED_JAM_PLAYER_RADIUS = 48.0D;
+
     public SableGuardConfig {
         if (!Double.isFinite(voidFreezeDepthBelowMinY)) {
             voidFreezeDepthBelowMinY = DEFAULT_VOID_FREEZE_DEPTH;
@@ -164,8 +185,120 @@ public record SableGuardConfig(
                 MIN_STATIONARY_JAM_SOFT_FREEZE_TICKS,
                 MAX_STATIONARY_JAM_SOFT_FREEZE_TICKS
         );
+        physicsUnmannedPoweredJamMinCollisions = Math.clamp(
+                physicsUnmannedPoweredJamMinCollisions,
+                MIN_UNMANNED_POWERED_JAM_COLLISIONS,
+                MAX_UNMANNED_POWERED_JAM_COLLISIONS
+        );
+        physicsUnmannedPoweredJamSustainTicks = Math.clamp(
+                physicsUnmannedPoweredJamSustainTicks,
+                MIN_UNMANNED_POWERED_JAM_SUSTAIN_TICKS,
+                MAX_UNMANNED_POWERED_JAM_SUSTAIN_TICKS
+        );
+        physicsUnmannedPoweredJamSoftFreezeTicks = Math.clamp(
+                physicsUnmannedPoweredJamSoftFreezeTicks,
+                MIN_UNMANNED_POWERED_JAM_SOFT_FREEZE_TICKS,
+                MAX_UNMANNED_POWERED_JAM_SOFT_FREEZE_TICKS
+        );
+        if (!Double.isFinite(physicsUnmannedPoweredJamPlayerRadius)) {
+            physicsUnmannedPoweredJamPlayerRadius = DEFAULT_UNMANNED_POWERED_JAM_PLAYER_RADIUS;
+        } else {
+            physicsUnmannedPoweredJamPlayerRadius = Math.clamp(
+                    physicsUnmannedPoweredJamPlayerRadius,
+                    MIN_UNMANNED_POWERED_JAM_PLAYER_RADIUS,
+                    MAX_UNMANNED_POWERED_JAM_PLAYER_RADIUS
+            );
+        }
         maxTrackedWarningKeys = Math.clamp(maxTrackedWarningKeys, MIN_WARNING_KEYS, MAX_WARNING_KEYS);
         warnEveryNOccurrences = Math.clamp(warnEveryNOccurrences, MIN_WARN_CADENCE, MAX_WARN_CADENCE);
+    }
+
+    /** Backwards-compatible 38-arg constructor (defaults unmanned powered jam guard to safe values). */
+    public SableGuardConfig(
+            final boolean lifecycleEnabled,
+            final boolean yieldToSableBetterTps,
+            final boolean freezeVoidSubLevels,
+            final double voidFreezeDepthBelowMinY,
+            final boolean holdingThrashBackoffEnabled,
+            final boolean softAltitudeCeilingEnabled,
+            final double softAltitudeCeilingY,
+            final boolean zeroBoundsGuardEnabled,
+            final boolean stripHardcodedDsync,
+            final boolean physicsWatchdogEnabled,
+            final double physicsAlertMs,
+            final double physicsProtectMs,
+            final int physicsSustainTicks,
+            final double physicsSingleSubstepCapMs,
+            final boolean physicsAutoFreezeSuspects,
+            final int physicsSoftFreezeTicks,
+            final int physicsMaxStepDivisor,
+            final boolean physicsStationaryJamGuardEnabled,
+            final int physicsStationaryJamMinCollisions,
+            final int physicsStationaryJamSustainTicks,
+            final int physicsStationaryJamSoftFreezeTicks,
+            final boolean chunkLeakGuardEnabled,
+            final boolean aviationGuardsEnabled,
+            final boolean itemIsolationEnabled,
+            final boolean skipEntityCollisions,
+            final boolean skipSubLevelBlockCollision,
+            final boolean collisionGuardEnabled,
+            final boolean guardNonFiniteMotion,
+            final double maxMotionSpeed,
+            final boolean pruneToPlotBounds,
+            final int maxLocalBlockScanVolume,
+            final boolean skipPrimedTntSubLevelCollision,
+            final boolean artOfForgingDragonMistGuard,
+            final boolean areaEffectCloudChunkCapEnabled,
+            final int maxAreaEffectCloudsPerChunk,
+            final int maxTrackedWarningKeys,
+            final int warnEveryNOccurrences,
+            final boolean trackBypassCounters
+    ) {
+        this(
+                lifecycleEnabled,
+                yieldToSableBetterTps,
+                freezeVoidSubLevels,
+                voidFreezeDepthBelowMinY,
+                holdingThrashBackoffEnabled,
+                softAltitudeCeilingEnabled,
+                softAltitudeCeilingY,
+                zeroBoundsGuardEnabled,
+                stripHardcodedDsync,
+                physicsWatchdogEnabled,
+                physicsAlertMs,
+                physicsProtectMs,
+                physicsSustainTicks,
+                physicsSingleSubstepCapMs,
+                physicsAutoFreezeSuspects,
+                physicsSoftFreezeTicks,
+                physicsMaxStepDivisor,
+                physicsStationaryJamGuardEnabled,
+                physicsStationaryJamMinCollisions,
+                physicsStationaryJamSustainTicks,
+                physicsStationaryJamSoftFreezeTicks,
+                true,
+                DEFAULT_UNMANNED_POWERED_JAM_COLLISIONS,
+                DEFAULT_UNMANNED_POWERED_JAM_SUSTAIN_TICKS,
+                DEFAULT_UNMANNED_POWERED_JAM_SOFT_FREEZE_TICKS,
+                DEFAULT_UNMANNED_POWERED_JAM_PLAYER_RADIUS,
+                chunkLeakGuardEnabled,
+                aviationGuardsEnabled,
+                itemIsolationEnabled,
+                skipEntityCollisions,
+                skipSubLevelBlockCollision,
+                collisionGuardEnabled,
+                guardNonFiniteMotion,
+                maxMotionSpeed,
+                pruneToPlotBounds,
+                maxLocalBlockScanVolume,
+                skipPrimedTntSubLevelCollision,
+                artOfForgingDragonMistGuard,
+                areaEffectCloudChunkCapEnabled,
+                maxAreaEffectCloudsPerChunk,
+                maxTrackedWarningKeys,
+                warnEveryNOccurrences,
+                trackBypassCounters
+        );
     }
 
     /** Backwards-compatible 34-arg constructor (defaults stationary jam guard to safe values). */
@@ -475,6 +608,10 @@ public record SableGuardConfig(
 
     public boolean isStationaryJamGuardActive() {
         return lifecycleEnabled && physicsWatchdogEnabled && physicsStationaryJamGuardEnabled;
+    }
+
+    public boolean isUnmannedPoweredJamGuardActive() {
+        return lifecycleEnabled && physicsWatchdogEnabled && physicsUnmannedPoweredJamGuardEnabled;
     }
 
     public boolean isEntityCollisionSkipActive() {

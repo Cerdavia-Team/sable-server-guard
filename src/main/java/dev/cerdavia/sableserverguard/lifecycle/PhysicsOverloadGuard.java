@@ -75,6 +75,8 @@ public final class PhysicsOverloadGuard {
     public static final class DimensionState {
         public final PhysicsOverloadPolicy.DimensionTracker tracker = new PhysicsOverloadPolicy.DimensionTracker();
         public final PhysicsOverloadPolicy.StationaryJamTracker stationaryJamTracker = new PhysicsOverloadPolicy.StationaryJamTracker();
+        public final PhysicsOverloadPolicy.StationaryJamTracker unmannedPoweredJamTracker = new PhysicsOverloadPolicy.StationaryJamTracker();
+        int activeUnmannedAutoFrozenCount = 0;
         final Object2IntOpenHashMap<UUID> collisionsByUuid = new Object2IntOpenHashMap<>();
         final Object2DoubleOpenHashMap<UUID> impulseSumByUuid = new Object2DoubleOpenHashMap<>();
         final Object2DoubleOpenHashMap<UUID> maxImpulseByUuid = new Object2DoubleOpenHashMap<>();
@@ -149,6 +151,7 @@ public final class PhysicsOverloadGuard {
             final DimensionState state = getStateIfPresent(level.dimension());
             if (state != null) {
                 state.stationaryJamTracker.clear(uuid);
+                state.unmannedPoweredJamTracker.clear(uuid);
             }
         }
         if (subLevel instanceof PhysicsFrozenSubLevelAccess pf
@@ -165,6 +168,7 @@ public final class PhysicsOverloadGuard {
         final DimensionState state = getStateIfPresent(level.dimension());
         if (state != null) {
             state.stationaryJamTracker.clear(subLevel.getUniqueId());
+            state.unmannedPoweredJamTracker.clear(subLevel.getUniqueId());
         }
     }
 
@@ -308,7 +312,7 @@ public final class PhysicsOverloadGuard {
             final boolean escalated = decision.escalated();
             final boolean recovered = decision.recovered();
 
-            if (cfg.isStationaryJamGuardActive() && container != null) {
+            if ((cfg.isStationaryJamGuardActive() || cfg.isUnmannedPoweredJamGuardActive()) && container != null) {
                 evaluateStationaryJamSubLevels(level, container, pipeline, state, cfg, gameTime);
             }
 
@@ -527,18 +531,33 @@ public final class PhysicsOverloadGuard {
             final SableGuardConfig cfg,
             final long gameTime
     ) {
-        if (state.collisionsByUuid.isEmpty() && !state.stationaryJamTracker.hasAnyActiveStreak()) {
+        final boolean stationaryActive = cfg.isStationaryJamGuardActive();
+        final boolean unmannedActive = cfg.isUnmannedPoweredJamGuardActive();
+        if (state.collisionsByUuid.isEmpty()
+                && !state.stationaryJamTracker.hasAnyActiveStreak()
+                && !state.unmannedPoweredJamTracker.hasAnyActiveStreak()
+                && state.activeUnmannedAutoFrozenCount <= 0) {
             return;
         }
         final List<ServerSubLevel> subLevels = container.getAllSubLevels();
         if (subLevels.isEmpty()) {
             state.stationaryJamTracker.reset();
+            state.unmannedPoweredJamTracker.reset();
+            state.activeUnmannedAutoFrozenCount = 0;
             return;
         }
         final int minCols = cfg.physicsStationaryJamMinCollisions();
         final int sustainTicks = cfg.physicsStationaryJamSustainTicks();
         final int freezeTicks = cfg.physicsStationaryJamSoftFreezeTicks();
-        final Set<UUID> liveIds = state.stationaryJamTracker.hasAnyActiveStreak() ? new HashSet<>(subLevels.size()) : null;
+        final int unmannedMinCols = cfg.physicsUnmannedPoweredJamMinCollisions();
+        final int unmannedSustainTicks = cfg.physicsUnmannedPoweredJamSustainTicks();
+        final int unmannedFreezeTicks = cfg.physicsUnmannedPoweredJamSoftFreezeTicks();
+        final double playerRadius = cfg.physicsUnmannedPoweredJamPlayerRadius();
+        final double playerRadiusSq = playerRadius * playerRadius;
+        final boolean needLiveIds = state.stationaryJamTracker.hasAnyActiveStreak()
+                || state.unmannedPoweredJamTracker.hasAnyActiveStreak();
+        final Set<UUID> liveIds = needLiveIds ? new HashSet<>(subLevels.size()) : null;
+        int unmannedFrozenNow = 0;
 
         for (int i = 0; i < subLevels.size(); i++) {
             final ServerSubLevel sl = subLevels.get(i);
@@ -552,63 +571,141 @@ public final class PhysicsOverloadGuard {
             if (liveIds != null) {
                 liveIds.add(uuid);
             }
+            final PhysicsFrozenSubLevelAccess pf = sl instanceof PhysicsFrozenSubLevelAccess access ? access : null;
+            boolean alreadyFrozen = pf != null && pf.sableGuard$isPhysicsFrozen(gameTime);
+
+            // Immediately unfreeze unmanned-powered soft-frozen ships the instant any player approaches.
+            if (pf != null && pf.sableGuard$isUnmannedPoweredAutoFrozen()) {
+                if (!alreadyFrozen || pf.sableGuard$isManuallyPhysicsFrozen()) {
+                    pf.sableGuard$setUnmannedPoweredAutoFrozen(false);
+                } else {
+                    final BoundingBox3dc gbWake = sl.boundingBox();
+                    final double wx = gbWake != null ? 0.5D * (gbWake.minX() + gbWake.maxX()) : sl.logicalPose().position().x();
+                    final double wy = gbWake != null ? 0.5D * (gbWake.minY() + gbWake.maxY()) : sl.logicalPose().position().y();
+                    final double wz = gbWake != null ? 0.5D * (gbWake.minZ() + gbWake.maxZ()) : sl.logicalPose().position().z();
+                    if (hasNearbyPlayer(level, wx, wy, wz, playerRadiusSq)) {
+                        pf.sableGuard$setAutoPhysicsFrozenUntil(Long.MIN_VALUE);
+                        pf.sableGuard$setUnmannedPoweredAutoFrozen(false);
+                        state.unmannedPoweredJamTracker.clear(uuid);
+                        GuardDiagnostics.recordPhysicsUnmannedPoweredJamWake();
+                        alreadyFrozen = false;
+                    } else {
+                        unmannedFrozenNow++;
+                    }
+                }
+            }
+
             final int cols = state.collisionsByUuid.getInt(uuid);
-            final boolean alreadyFrozen = sl instanceof PhysicsFrozenSubLevelAccess pf
-                    && pf.sableGuard$isPhysicsFrozen(gameTime);
             final double linSpeed = sl.latestLinearVelocity != null ? sl.latestLinearVelocity.length() : 0.0D;
             final double angSpeed = sl.latestAngularVelocity != null ? sl.latestAngularVelocity.length() : 0.0D;
             final int forceGroups = sl.getQueuedForceGroups() != null ? sl.getQueuedForceGroups().size() : 0;
 
-            final boolean isJamming = PhysicsOverloadPolicy.isStationaryJamSample(
-                    linSpeed,
-                    angSpeed,
-                    forceGroups,
-                    cols,
-                    minCols,
-                    alreadyFrozen
-            );
-            if (!state.stationaryJamTracker.recordSample(uuid, isJamming, sustainTicks)) {
-                continue;
-            }
-            if (!(sl instanceof PhysicsFrozenSubLevelAccess pf)) {
-                continue;
-            }
-            // Zero velocity quietly BEFORE setting the frozen flag so the call is not blocked by our own guard
-            // and uses wakeUp=false so Rapier can immediately settle the jammed body to sleep.
-            zeroVelocityQuietly(pipeline, sl);
-            final long untilTick = gameTime + freezeTicks;
-            pf.sableGuard$setAutoPhysicsFrozenUntil(untilTick);
-            GuardDiagnostics.recordPhysicsStationaryJamFreeze();
-            GuardDiagnostics.recordPhysicsSoftFreeze();
+            boolean frozeThisTick = false;
+            if (stationaryActive) {
+                final boolean isJamming = PhysicsOverloadPolicy.isStationaryJamSample(
+                        linSpeed,
+                        angSpeed,
+                        forceGroups,
+                        cols,
+                        minCols,
+                        alreadyFrozen
+                );
+                if (state.stationaryJamTracker.recordSample(uuid, isJamming, sustainTicks) && pf != null) {
+                    // Zero velocity quietly BEFORE setting the frozen flag so the call is not blocked by our own guard
+                    // and uses wakeUp=false so Rapier can immediately settle the jammed body to sleep.
+                    zeroVelocityQuietly(pipeline, sl);
+                    final long untilTick = gameTime + freezeTicks;
+                    pf.sableGuard$setAutoPhysicsFrozenUntil(untilTick);
+                    pf.sableGuard$setUnmannedPoweredAutoFrozen(false);
+                    GuardDiagnostics.recordPhysicsStationaryJamFreeze();
+                    GuardDiagnostics.recordPhysicsSoftFreeze();
+                    alreadyFrozen = true;
+                    frozeThisTick = true;
 
-            final BoundingBox3dc gb = sl.boundingBox();
-            final double cx = gb != null ? 0.5D * (gb.minX() + gb.maxX()) : sl.logicalPose().position().x();
-            final double cy = gb != null ? 0.5D * (gb.minY() + gb.maxY()) : sl.logicalPose().position().y();
-            final double cz = gb != null ? 0.5D * (gb.minZ() + gb.maxZ()) : sl.logicalPose().position().z();
-            final String name = (sl.getName() != null && !sl.getName().isBlank())
-                    ? "\"" + sl.getName() + "\"(" + shortUuid(uuid) + ")"
-                    : shortUuid(uuid);
-            GuardDiagnostics.warnLimited(
-                    "stationary-jam-freeze:" + uuid,
-                    "[PhysicsWatchdog] Soft-froze stationary colliding sub-level {}@(%.0f,%.0f,%.0f) for {} ticks (col={}, sustain={}t, players={})"
-                            .replace("(%.0f,%.0f,%.0f)", String.format(java.util.Locale.ROOT, "(%.0f,%.0f,%.0f)", cx, cy, cz)),
-                    name,
-                    freezeTicks,
-                    cols,
-                    sustainTicks,
-                    findNearbyPlayerNames(level, cx, cy, cz)
-            );
-            final Component playerMsg = Component.literal(String.format(
-                    "§e[物理保护] 停泊结构 %s 持续穿模碰撞 (col=%d)，已自动无损柔和冻结 %.0f 秒（改船/拆修会立刻解冻）",
-                    name,
-                    cols,
-                    freezeTicks / 20.0D
-            ));
-            notifyNearbyPlayers(level, cx, cy, cz, playerMsg, true);
+                    final BoundingBox3dc gb = sl.boundingBox();
+                    final double cx = gb != null ? 0.5D * (gb.minX() + gb.maxX()) : sl.logicalPose().position().x();
+                    final double cy = gb != null ? 0.5D * (gb.minY() + gb.maxY()) : sl.logicalPose().position().y();
+                    final double cz = gb != null ? 0.5D * (gb.minZ() + gb.maxZ()) : sl.logicalPose().position().z();
+                    final String name = (sl.getName() != null && !sl.getName().isBlank())
+                            ? "\"" + sl.getName() + "\"(" + shortUuid(uuid) + ")"
+                            : shortUuid(uuid);
+                    GuardDiagnostics.warnLimited(
+                            "stationary-jam-freeze:" + uuid,
+                            "[PhysicsWatchdog] Soft-froze stationary colliding sub-level {}@(%.0f,%.0f,%.0f) for {} ticks (col={}, sustain={}t, players={})"
+                                    .replace("(%.0f,%.0f,%.0f)", String.format(java.util.Locale.ROOT, "(%.0f,%.0f,%.0f)", cx, cy, cz)),
+                            name,
+                            freezeTicks,
+                            cols,
+                            sustainTicks,
+                            findNearbyPlayerNames(level, cx, cy, cz)
+                    );
+                    final Component playerMsg = Component.literal(String.format(
+                            "§e[物理保护] 停泊结构 %s 持续穿模碰撞 (col=%d)，已自动无损柔和冻结 %.0f 秒（改船/拆修会立刻解冻）",
+                            name,
+                            cols,
+                            freezeTicks / 20.0D
+                    ));
+                    notifyNearbyPlayers(level, cx, cy, cz, playerMsg, true);
+                }
+            }
+
+            if (unmannedActive && !frozeThisTick) {
+                boolean isUnmannedJam = false;
+                if (!alreadyFrozen
+                        && forceGroups > 0
+                        && cols >= unmannedMinCols
+                        && linSpeed < PhysicsOverloadPolicy.STATIONARY_JAM_MAX_LINEAR_SPEED
+                        && angSpeed < PhysicsOverloadPolicy.STATIONARY_JAM_MAX_ANGULAR_SPEED) {
+                    final BoundingBox3dc gb = sl.boundingBox();
+                    final double cx = gb != null ? 0.5D * (gb.minX() + gb.maxX()) : sl.logicalPose().position().x();
+                    final double cy = gb != null ? 0.5D * (gb.minY() + gb.maxY()) : sl.logicalPose().position().y();
+                    final double cz = gb != null ? 0.5D * (gb.minZ() + gb.maxZ()) : sl.logicalPose().position().z();
+                    final boolean nearby = hasNearbyPlayer(level, cx, cy, cz, playerRadiusSq);
+                    isUnmannedJam = PhysicsOverloadPolicy.isUnmannedPoweredJamSample(
+                            linSpeed,
+                            angSpeed,
+                            forceGroups,
+                            cols,
+                            unmannedMinCols,
+                            nearby,
+                            false
+                    );
+                }
+                if (state.unmannedPoweredJamTracker.recordSample(uuid, isUnmannedJam, unmannedSustainTicks) && pf != null) {
+                    zeroVelocityQuietly(pipeline, sl);
+                    final long untilTick = gameTime + unmannedFreezeTicks;
+                    pf.sableGuard$setAutoPhysicsFrozenUntil(untilTick);
+                    pf.sableGuard$setUnmannedPoweredAutoFrozen(true);
+                    unmannedFrozenNow++;
+                    GuardDiagnostics.recordPhysicsUnmannedPoweredJamFreeze();
+                    GuardDiagnostics.recordPhysicsSoftFreeze();
+
+                    final BoundingBox3dc gb = sl.boundingBox();
+                    final double cx = gb != null ? 0.5D * (gb.minX() + gb.maxX()) : sl.logicalPose().position().x();
+                    final double cy = gb != null ? 0.5D * (gb.minY() + gb.maxY()) : sl.logicalPose().position().y();
+                    final double cz = gb != null ? 0.5D * (gb.minZ() + gb.maxZ()) : sl.logicalPose().position().z();
+                    final String name = (sl.getName() != null && !sl.getName().isBlank())
+                            ? "\"" + sl.getName() + "\"(" + shortUuid(uuid) + ")"
+                            : shortUuid(uuid);
+                    GuardDiagnostics.warnLimited(
+                            "unmanned-powered-jam-freeze:" + uuid,
+                            "[PhysicsWatchdog] Soft-froze unmanned powered jammed sub-level {}@(%.0f,%.0f,%.0f) for {} ticks (col={}, fg={}, sustain={}t, playerRadius=%.0fm)"
+                                    .replace("(%.0f,%.0f,%.0f)", String.format(java.util.Locale.ROOT, "(%.0f,%.0f,%.0f)", cx, cy, cz))
+                                    .replace("playerRadius=%.0fm", String.format(java.util.Locale.ROOT, "playerRadius=%.0fm", playerRadius)),
+                            name,
+                            unmannedFreezeTicks,
+                            cols,
+                            forceGroups,
+                            unmannedSustainTicks
+                    );
+                }
+            }
         }
 
+        state.activeUnmannedAutoFrozenCount = unmannedFrozenNow;
         if (liveIds != null) {
             state.stationaryJamTracker.retainOnly(liveIds);
+            state.unmannedPoweredJamTracker.retainOnly(liveIds);
         }
     }
 
@@ -670,6 +767,26 @@ public final class PhysicsOverloadGuard {
         return a.minX() <= b.maxX() && a.maxX() >= b.minX()
                 && a.minY() <= b.maxY() && a.maxY() >= b.minY()
                 && a.minZ() <= b.maxZ() && a.maxZ() >= b.minZ();
+    }
+
+    private static boolean hasNearbyPlayer(
+            final ServerLevel level,
+            final double x,
+            final double y,
+            final double z,
+            final double radiusSq
+    ) {
+        final List<ServerPlayer> players = level.players();
+        for (int i = 0; i < players.size(); i++) {
+            final Vec3 p = players.get(i).position();
+            final double dx = p.x - x;
+            final double dy = p.y - y;
+            final double dz = p.z - z;
+            if (dx * dx + dy * dy + dz * dz <= radiusSq) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String findNearbyPlayerNames(final ServerLevel level, final double x, final double y, final double z) {

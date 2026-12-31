@@ -17,5 +17,9 @@ public interface PhysicsFrozenSubLevelAccess {
 
     void sableGuard$setManualPhysicsFrozen(boolean frozen);
 
+    boolean sableGuard$isUnmannedPoweredAutoFrozen();
+
+    void sableGuard$setUnmannedPoweredAutoFrozen(boolean unmannedPoweredAutoFrozen);
+
     void sableGuard$clearPhysicsFreeze();
 }

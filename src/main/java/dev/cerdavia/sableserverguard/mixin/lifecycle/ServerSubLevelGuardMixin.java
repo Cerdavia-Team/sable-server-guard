@@ -36,6 +36,9 @@ public abstract class ServerSubLevelGuardMixin implements VoidFrozenSubLevelAcce
     private long sableGuard$autoPhysicsFrozenUntil = Long.MIN_VALUE;
 
     @Unique
+    private boolean sableGuard$unmannedPoweredAutoFrozen;
+
+    @Unique
     private boolean sableGuard$aboveCeiling;
 
     @Unique
@@ -90,17 +93,34 @@ public abstract class ServerSubLevelGuardMixin implements VoidFrozenSubLevelAcce
     @Override
     public void sableGuard$setAutoPhysicsFrozenUntil(final long untilTick) {
         this.sableGuard$autoPhysicsFrozenUntil = untilTick;
+        if (untilTick == Long.MIN_VALUE) {
+            this.sableGuard$unmannedPoweredAutoFrozen = false;
+        }
     }
 
     @Override
     public void sableGuard$setManualPhysicsFrozen(final boolean frozen) {
         this.sableGuard$manualPhysicsFrozen = frozen;
+        if (frozen) {
+            this.sableGuard$unmannedPoweredAutoFrozen = false;
+        }
+    }
+
+    @Override
+    public boolean sableGuard$isUnmannedPoweredAutoFrozen() {
+        return this.sableGuard$unmannedPoweredAutoFrozen;
+    }
+
+    @Override
+    public void sableGuard$setUnmannedPoweredAutoFrozen(final boolean unmannedPoweredAutoFrozen) {
+        this.sableGuard$unmannedPoweredAutoFrozen = unmannedPoweredAutoFrozen;
     }
 
     @Override
     public void sableGuard$clearPhysicsFreeze() {
         this.sableGuard$manualPhysicsFrozen = false;
         this.sableGuard$autoPhysicsFrozenUntil = Long.MIN_VALUE;
+        this.sableGuard$unmannedPoweredAutoFrozen = false;
     }
 
     @Inject(method = "tick()V", at = @At("HEAD"), cancellable = true, require = 1)

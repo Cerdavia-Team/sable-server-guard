@@ -23,6 +23,7 @@
     "lifecycle.SubLevelStorageFileNoDsyncMixin",
     "lifecycle.LaunchedPlungerEntityGuardMixin",
     "lifecycle.LaunchedPlungerServerHandlerGuardMixin",
+    "lifecycle.AeroworksGyroscopeGuardMixin",
     "chunk.SimulatedLodestoneChunkGuardMixin",
     "chunk.CreateControlledContraptionChunkGuardMixin",
     "chunk.AeronauticsPropellerChunkGuardMixin",

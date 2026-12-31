@@ -220,4 +220,27 @@ final class PhysicsOverloadPolicyTest {
         assertEquals(1, tracker.streakOf(idA));
         assertEquals(0, tracker.streakOf(idB));
     }
+
+    @Test
+    void unmannedPoweredJamPolicyRequiresActiveForcesHighCollisionsAndNoNearbyPlayer() {
+        assertTrue(PhysicsOverloadPolicy.isUnmannedPoweredJamSample(0.0, 0.0, 4, 32, 32, false, false));
+        assertTrue(PhysicsOverloadPolicy.isUnmannedPoweredJamSample(0.04, 0.04, 1, 96, 32, false, false));
+        // Any nearby player, zero force groups (handled by stationaryJam), low collisions, moving, or frozen -> false
+        assertFalse(PhysicsOverloadPolicy.isUnmannedPoweredJamSample(0.0, 0.0, 4, 96, 32, true, false));
+        assertFalse(PhysicsOverloadPolicy.isUnmannedPoweredJamSample(0.0, 0.0, 0, 96, 32, false, false));
+        assertFalse(PhysicsOverloadPolicy.isUnmannedPoweredJamSample(0.0, 0.0, 4, 31, 32, false, false));
+        assertFalse(PhysicsOverloadPolicy.isUnmannedPoweredJamSample(0.10, 0.0, 4, 96, 32, false, false));
+        assertFalse(PhysicsOverloadPolicy.isUnmannedPoweredJamSample(0.0, 0.10, 4, 96, 32, false, false));
+        assertFalse(PhysicsOverloadPolicy.isUnmannedPoweredJamSample(0.0, 0.0, 4, 96, 32, false, true));
+    }
+
+    @Test
+    void physicsSubstepTrackerAdvancesMonotonically() {
+        PhysicsSubstepTracker.resetForTests();
+        assertEquals(0L, PhysicsSubstepTracker.currentPhysicsTickSeq());
+        assertEquals(1L, PhysicsSubstepTracker.beginPhysicsTick());
+        assertEquals(1L, PhysicsSubstepTracker.currentPhysicsTickSeq());
+        assertEquals(2L, PhysicsSubstepTracker.beginPhysicsTick());
+        assertEquals(2L, PhysicsSubstepTracker.currentPhysicsTickSeq());
+    }
 }
