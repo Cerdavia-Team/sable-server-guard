@@ -6,6 +6,7 @@ import dev.cerdavia.sableserverguard.config.ConfigManager;
 import dev.cerdavia.sableserverguard.config.SableGuardConfig;
 import dev.cerdavia.sableserverguard.diagnostics.GuardDiagnostics;
 import dev.cerdavia.sableserverguard.lifecycle.BoundsSyncGuard;
+import dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadGuard;
 import dev.ryanhcode.sable.api.physics.PhysicsPipeline;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.companion.math.BoundingBox3dc;
@@ -218,14 +219,7 @@ public abstract class ServerSubLevelGuardMixin implements VoidFrozenSubLevelAcce
         }
         if (this.sableGuard$isPhysicsFrozenNow()) {
             if (system != null) {
-                final PhysicsPipeline pipeline = system.getPipeline();
-                if (pipeline != null) {
-                    try {
-                        pipeline.resetVelocity(self);
-                    } catch (final Throwable ignored) {
-                        // Body may already be inactive; keep soft-frozen safely.
-                    }
-                }
+                PhysicsOverloadGuard.zeroVelocityQuietly(system.getPipeline(), self);
             }
             ci.cancel();
             return;

@@ -127,7 +127,7 @@ public final class GuardCommands {
         }
 
         source.sendSuccess(() -> Component.literal(String.format(
-                "  生命周期与可选防护计数: 失效方块实体=%d, 重复移除忽略=%d, 旧引用拦截=%d, 孤儿索引清理=%d, 热图分裂中止=%d, 异常槽位隔离=%d, 失效刚体拦截=%d, 虚空子世界冻结=%d, 软限高缓冲=%d, 组装包围盒同步=%d, 零包围盒修复=%d, 误卸载拦截=%d, 抖动退避=%d(跳过=%d), DSYNC剥离=%d, 僵尸皮搋清理=%d, 物理看门狗告警=%d(单子步降档=%d, 步频跳过=%d, 单步截断=%d, 柔和冻结=%d), 龙息递归拦截=%d, 药水云超限丢弃=%d | 警告LRU=%d/%d",
+                "  生命周期与可选防护计数: 失效方块实体=%d, 重复移除忽略=%d, 旧引用拦截=%d, 孤儿索引清理=%d, 热图分裂中止=%d, 异常槽位隔离=%d, 失效刚体拦截=%d, 虚空子世界冻结=%d, 软限高缓冲=%d, 组装包围盒同步=%d, 零包围盒修复=%d, 误卸载拦截=%d, 抖动退避=%d(跳过=%d), DSYNC剥离=%d, 僵尸皮搋清理=%d, 物理看门狗告警=%d(单子步降档=%d, 步频跳过=%d, 单步截断=%d, 柔和冻结=%d, 停泊穿模冻结=%d), 龙息递归拦截=%d, 药水云超限丢弃=%d | 警告LRU=%d/%d",
                 snap.staleBlockEntityStops(),
                 snap.idempotentRemovalSkips(),
                 snap.staleRemovalRefusals(),
@@ -149,6 +149,7 @@ public final class GuardCommands {
                 snap.physicsStepSkips(),
                 snap.physicsSubstepCaps(),
                 snap.physicsSoftFreezes(),
+                snap.physicsStationaryJamFreezes(),
                 snap.dragonMistRecursionBlocks(),
                 snap.areaEffectCloudCapDrops(),
                 snap.trackedWarningKeys(),
@@ -156,7 +157,7 @@ public final class GuardCommands {
         )), false);
 
         source.sendSuccess(() -> Component.literal(String.format(
-                "  碰撞熔断计数: nonFinite=%d, speedLimit=%d, volumeCap=%d | 旁路/裁剪(trackBypassCounters=%s): itemEntity=%d, itemSubLevel=%d, plotPrune=%d, skipTnt=%d, chunkReadGuard=%d",
+                "  碰撞熔断计数: nonFinite=%d, speedLimit=%d, volumeCap=%d | 旁路/裁剪(trackBypassCounters=%s): itemEntity=%d, itemSubLevel=%d, plotPrune=%d, skipTnt=%d, chunkReadGuard=%d, blockChangeSkip=%d",
                 snap.collisionNonFiniteTrips(),
                 snap.collisionSpeedLimitTrips(),
                 snap.collisionVolumeCapTrips(),
@@ -165,7 +166,8 @@ public final class GuardCommands {
                 snap.subLevelBlockCollisionBypasses(),
                 snap.collisionPlotPrunes(),
                 snap.collisionTntBypasses(),
-                snap.chunkReadGuardHits()
+                snap.chunkReadGuardHits(),
+                snap.blockChangeFastSkips()
         )), false);
 
         return 1;
@@ -175,7 +177,7 @@ public final class GuardCommands {
         final MinecraftServer server = source.getServer();
         final SableGuardConfig cfg = ConfigManager.get();
         source.sendSuccess(() -> Component.literal(String.format(
-                "[SableGuard Physics] 看门狗=%s (alert=%.1fms, protect=%.1fms, sustain=%dt, singleCap=%.1fms, autoFreeze=%s/%dt, maxDiv=1/%dx)",
+                "[SableGuard Physics] 看门狗=%s (alert=%.1fms, protect=%.1fms, sustain=%dt, singleCap=%.1fms, autoFreeze=%s/%dt, maxDiv=1/%dx, stationaryJam=%s[col>=%d,%dt->%dt])",
                 cfg.isPhysicsWatchdogActive(),
                 cfg.physicsAlertMs(),
                 cfg.physicsProtectMs(),
@@ -183,7 +185,11 @@ public final class GuardCommands {
                 cfg.physicsSingleSubstepCapMs(),
                 cfg.physicsAutoFreezeSuspects(),
                 cfg.physicsSoftFreezeTicks(),
-                cfg.physicsMaxStepDivisor()
+                cfg.physicsMaxStepDivisor(),
+                cfg.isStationaryJamGuardActive(),
+                cfg.physicsStationaryJamMinCollisions(),
+                cfg.physicsStationaryJamSustainTicks(),
+                cfg.physicsStationaryJamSoftFreezeTicks()
         )), false);
 
         int printedDims = 0;
@@ -246,13 +252,8 @@ public final class GuardCommands {
                 }
                 if (sl instanceof PhysicsFrozenSubLevelAccess pf) {
                     if (freeze) {
+                        PhysicsOverloadGuard.zeroVelocityQuietly(pipeline, sl);
                         pf.sableGuard$setManualPhysicsFrozen(true);
-                        if (pipeline != null) {
-                            try {
-                                pipeline.resetVelocity(sl);
-                            } catch (final RuntimeException ignored) {
-                            }
-                        }
                     } else {
                         pf.sableGuard$clearPhysicsFreeze();
                     }
@@ -337,6 +338,7 @@ public final class GuardCommands {
         GuardDiagnostics.reset();
         for (final PhysicsOverloadGuard.DimensionState state : PhysicsOverloadGuard.allStates().values()) {
             state.tracker.reset();
+            state.stationaryJamTracker.reset();
         }
         source.sendSuccess(() -> Component.literal("[SableServerGuard] 已重置统计计数、物理看门狗状态与告警限流缓存。"), true);
         return 1;

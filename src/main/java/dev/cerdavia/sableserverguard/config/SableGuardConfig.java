@@ -18,6 +18,10 @@ public record SableGuardConfig(
         boolean physicsAutoFreezeSuspects,
         int physicsSoftFreezeTicks,
         int physicsMaxStepDivisor,
+        boolean physicsStationaryJamGuardEnabled,
+        int physicsStationaryJamMinCollisions,
+        int physicsStationaryJamSustainTicks,
+        int physicsStationaryJamSoftFreezeTicks,
         boolean chunkLeakGuardEnabled,
         boolean aviationGuardsEnabled,
         boolean itemIsolationEnabled,
@@ -85,6 +89,18 @@ public record SableGuardConfig(
     public static final int MAX_PHYSICS_MAX_STEP_DIVISOR = 8;
     public static final int DEFAULT_PHYSICS_MAX_STEP_DIVISOR = 4;
 
+    public static final int MIN_STATIONARY_JAM_COLLISIONS = 4;
+    public static final int MAX_STATIONARY_JAM_COLLISIONS = 1_000;
+    public static final int DEFAULT_STATIONARY_JAM_COLLISIONS = 32;
+
+    public static final int MIN_STATIONARY_JAM_SUSTAIN_TICKS = 10;
+    public static final int MAX_STATIONARY_JAM_SUSTAIN_TICKS = 1_200;
+    public static final int DEFAULT_STATIONARY_JAM_SUSTAIN_TICKS = 60;
+
+    public static final int MIN_STATIONARY_JAM_SOFT_FREEZE_TICKS = 40;
+    public static final int MAX_STATIONARY_JAM_SOFT_FREEZE_TICKS = 6_000;
+    public static final int DEFAULT_STATIONARY_JAM_SOFT_FREEZE_TICKS = 200;
+
     public SableGuardConfig {
         if (!Double.isFinite(voidFreezeDepthBelowMinY)) {
             voidFreezeDepthBelowMinY = DEFAULT_VOID_FREEZE_DEPTH;
@@ -133,8 +149,102 @@ public record SableGuardConfig(
         }
         physicsSoftFreezeTicks = Math.clamp(physicsSoftFreezeTicks, MIN_PHYSICS_SOFT_FREEZE_TICKS, MAX_PHYSICS_SOFT_FREEZE_TICKS);
         physicsMaxStepDivisor = Math.clamp(physicsMaxStepDivisor, MIN_PHYSICS_MAX_STEP_DIVISOR, MAX_PHYSICS_MAX_STEP_DIVISOR);
+        physicsStationaryJamMinCollisions = Math.clamp(
+                physicsStationaryJamMinCollisions,
+                MIN_STATIONARY_JAM_COLLISIONS,
+                MAX_STATIONARY_JAM_COLLISIONS
+        );
+        physicsStationaryJamSustainTicks = Math.clamp(
+                physicsStationaryJamSustainTicks,
+                MIN_STATIONARY_JAM_SUSTAIN_TICKS,
+                MAX_STATIONARY_JAM_SUSTAIN_TICKS
+        );
+        physicsStationaryJamSoftFreezeTicks = Math.clamp(
+                physicsStationaryJamSoftFreezeTicks,
+                MIN_STATIONARY_JAM_SOFT_FREEZE_TICKS,
+                MAX_STATIONARY_JAM_SOFT_FREEZE_TICKS
+        );
         maxTrackedWarningKeys = Math.clamp(maxTrackedWarningKeys, MIN_WARNING_KEYS, MAX_WARNING_KEYS);
         warnEveryNOccurrences = Math.clamp(warnEveryNOccurrences, MIN_WARN_CADENCE, MAX_WARN_CADENCE);
+    }
+
+    /** Backwards-compatible 34-arg constructor (defaults stationary jam guard to safe values). */
+    public SableGuardConfig(
+            final boolean lifecycleEnabled,
+            final boolean yieldToSableBetterTps,
+            final boolean freezeVoidSubLevels,
+            final double voidFreezeDepthBelowMinY,
+            final boolean holdingThrashBackoffEnabled,
+            final boolean softAltitudeCeilingEnabled,
+            final double softAltitudeCeilingY,
+            final boolean zeroBoundsGuardEnabled,
+            final boolean stripHardcodedDsync,
+            final boolean physicsWatchdogEnabled,
+            final double physicsAlertMs,
+            final double physicsProtectMs,
+            final int physicsSustainTicks,
+            final double physicsSingleSubstepCapMs,
+            final boolean physicsAutoFreezeSuspects,
+            final int physicsSoftFreezeTicks,
+            final int physicsMaxStepDivisor,
+            final boolean chunkLeakGuardEnabled,
+            final boolean aviationGuardsEnabled,
+            final boolean itemIsolationEnabled,
+            final boolean skipEntityCollisions,
+            final boolean skipSubLevelBlockCollision,
+            final boolean collisionGuardEnabled,
+            final boolean guardNonFiniteMotion,
+            final double maxMotionSpeed,
+            final boolean pruneToPlotBounds,
+            final int maxLocalBlockScanVolume,
+            final boolean skipPrimedTntSubLevelCollision,
+            final boolean artOfForgingDragonMistGuard,
+            final boolean areaEffectCloudChunkCapEnabled,
+            final int maxAreaEffectCloudsPerChunk,
+            final int maxTrackedWarningKeys,
+            final int warnEveryNOccurrences,
+            final boolean trackBypassCounters
+    ) {
+        this(
+                lifecycleEnabled,
+                yieldToSableBetterTps,
+                freezeVoidSubLevels,
+                voidFreezeDepthBelowMinY,
+                holdingThrashBackoffEnabled,
+                softAltitudeCeilingEnabled,
+                softAltitudeCeilingY,
+                zeroBoundsGuardEnabled,
+                stripHardcodedDsync,
+                physicsWatchdogEnabled,
+                physicsAlertMs,
+                physicsProtectMs,
+                physicsSustainTicks,
+                physicsSingleSubstepCapMs,
+                physicsAutoFreezeSuspects,
+                physicsSoftFreezeTicks,
+                physicsMaxStepDivisor,
+                true,
+                DEFAULT_STATIONARY_JAM_COLLISIONS,
+                DEFAULT_STATIONARY_JAM_SUSTAIN_TICKS,
+                DEFAULT_STATIONARY_JAM_SOFT_FREEZE_TICKS,
+                chunkLeakGuardEnabled,
+                aviationGuardsEnabled,
+                itemIsolationEnabled,
+                skipEntityCollisions,
+                skipSubLevelBlockCollision,
+                collisionGuardEnabled,
+                guardNonFiniteMotion,
+                maxMotionSpeed,
+                pruneToPlotBounds,
+                maxLocalBlockScanVolume,
+                skipPrimedTntSubLevelCollision,
+                artOfForgingDragonMistGuard,
+                areaEffectCloudChunkCapEnabled,
+                maxAreaEffectCloudsPerChunk,
+                maxTrackedWarningKeys,
+                warnEveryNOccurrences,
+                trackBypassCounters
+        );
     }
 
     /** Backwards-compatible 25-arg constructor (defaults physicsWatchdog to enabled safe thresholds). */
@@ -361,6 +471,10 @@ public record SableGuardConfig(
 
     public boolean isPhysicsWatchdogActive() {
         return lifecycleEnabled && physicsWatchdogEnabled;
+    }
+
+    public boolean isStationaryJamGuardActive() {
+        return lifecycleEnabled && physicsWatchdogEnabled && physicsStationaryJamGuardEnabled;
     }
 
     public boolean isEntityCollisionSkipActive() {

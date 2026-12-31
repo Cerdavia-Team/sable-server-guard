@@ -1,5 +1,8 @@
 package dev.cerdavia.sableserverguard.lifecycle;
 
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -21,6 +24,8 @@ public final class PhysicsOverloadPolicy {
     public static final double RECOVERY_RATIO = 0.65D;
     public static final double SEVERE_PROTECT_MULTIPLIER = 1.35D;
     public static final double MIN_AUTO_FREEZE_SCORE = 12.0D;
+    public static final double STATIONARY_JAM_MAX_LINEAR_SPEED = 0.05D;
+    public static final double STATIONARY_JAM_MAX_ANGULAR_SPEED = 0.05D;
 
     private PhysicsOverloadPolicy() {
     }
@@ -119,6 +124,93 @@ public final class PhysicsOverloadPolicy {
 
     private static double sanitizeNonNegative(final double value) {
         return Double.isFinite(value) && value > 0.0D ? value : 0.0D;
+    }
+
+    /**
+     * Identifies a parked, zero-force sub-level continuously grinding against terrain or another
+     * rigid body (e.g., {@code v < 0.05, w < 0.05, forceGroups == 0, col >= minCollisions}), which
+     * causes isolated 40-80 ms Rapier substep spikes while keeping dimension-wide EMA below alertMs.
+     */
+    public static boolean isStationaryJamSample(
+            final double linearSpeed,
+            final double angularSpeed,
+            final int activeForceGroups,
+            final int collisionCount,
+            final int minCollisions,
+            final boolean alreadyFrozen
+    ) {
+        if (alreadyFrozen || activeForceGroups > 0) {
+            return false;
+        }
+        final int threshold = Math.max(4, minCollisions);
+        if (collisionCount < threshold) {
+            return false;
+        }
+        final double lin = sanitizeNonNegative(linearSpeed);
+        final double ang = sanitizeNonNegative(angularSpeed);
+        return lin < STATIONARY_JAM_MAX_LINEAR_SPEED && ang < STATIONARY_JAM_MAX_ANGULAR_SPEED;
+    }
+
+    /**
+     * Tracks per-sublevel consecutive stationary-jam ticks cleanly without Minecraft dependencies.
+     */
+    public static final class StationaryJamTracker {
+        private final Map<UUID, Integer> streaks = new HashMap<>();
+
+        public boolean hasAnyActiveStreak() {
+            return !this.streaks.isEmpty();
+        }
+
+        public int streakOf(final UUID id) {
+            if (id == null) {
+                return 0;
+            }
+            return this.streaks.getOrDefault(id, 0);
+        }
+
+        /**
+         * Updates the consecutive stationary-jam streak for {@code id}. Returns {@code true} on the
+         * tick the streak reaches {@code sustainTicks} (and resets the streak to 0 to prepare for
+         * post-unfreeze probing).
+         */
+        public boolean recordSample(final UUID id, final boolean isStationaryJam, final int sustainTicks) {
+            if (id == null) {
+                return false;
+            }
+            if (!isStationaryJam) {
+                this.streaks.remove(id);
+                return false;
+            }
+            final int required = Math.max(1, sustainTicks);
+            final int next = this.streaks.getOrDefault(id, 0) + 1;
+            if (next >= required) {
+                this.streaks.remove(id);
+                return true;
+            }
+            this.streaks.put(id, next);
+            return false;
+        }
+
+        public void clear(final UUID id) {
+            if (id != null) {
+                this.streaks.remove(id);
+            }
+        }
+
+        public void retainOnly(final Set<UUID> liveIds) {
+            if (this.streaks.isEmpty()) {
+                return;
+            }
+            if (liveIds == null || liveIds.isEmpty()) {
+                this.streaks.clear();
+                return;
+            }
+            this.streaks.keySet().retainAll(liveIds);
+        }
+
+        public void reset() {
+            this.streaks.clear();
+        }
     }
 
     public static final class DimensionTracker {

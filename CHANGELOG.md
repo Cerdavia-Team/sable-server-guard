@@ -2,6 +2,18 @@
 
 All notable changes to **Sable Server Guard** are documented in this file.
 
+## [1.3.2] - 2026-12-31
+
+### Performance & Fixed
+- **Non-loading neighbor chunk guards for Sable voxel physics (`LevelAcceleratorChunkGuardMixin`, `VoxelNeighborhoodStateChunkGuardMixin`, `RapierPhysicsPipelineGuardMixin`, `SableNonLoadingScope`)**:
+  - Prevents `VoxelNeighborhoodState#getState`, `RapierPhysicsPipeline#handleChunkSectionAddition`, and `RapierPhysicsPipeline#handleBlockChange` from synchronously loading or generating unready neighbor chunks via `LevelAccelerator#grabChunkFast` or `ServerLevel#getBlockState`, returning safe `AIR` / `EMPTY` fallbacks instead to eliminate chunk-border `managedBlock` stalls and `Ticket[unknown 33]` leaks.
+- **O(1) untracked & no-op block-change fast-skip (`SubLevelPhysicsSystemGuardMixin`, `PhysicsChunkTicketManagerGuardMixin`, `BlockChangePhysicsFilter`)**:
+  - Short-circuits `SubLevelPhysicsSystem#handleBlockChange` for normal world chunks whose section (and adjacent boundary sections when `lx/ly/lz == 0 || 15`) are not tracked in `PhysicsChunkTicketManager.physicsChunks`, eliminating 7x `VoxelNeighborhoodState#getState` + 6x `ServerLevel#getBlockState` + 7x `Rapier3D.changeBlock` JNI calls on every unrelated world block update.
+  - Also skips same-block transitions in tracked world sections when `isLiquid`, `hasCallback`, `isSolid`, `isFullBlock`, friction/restitution/volume, and `SableCollisionContext` collision shape are unchanged.
+- **Targeted stationary-jam soft-freeze & quiet velocity zeroing (`PhysicsOverloadPolicy`, `PhysicsOverloadGuard`, `ServerSubLevelGuardMixin`, `RapierPhysicsPipelineGuardMixin`)**:
+  - Tracks per-sublevel stationary high-collision streaks (`v < 0.05`, `w < 0.05`, `forceGroups == 0`, `col >= 32` for `60` consecutive ticks) and applies a targeted non-destructive soft-freeze (`200` ticks) even when dimension-wide EMA remains below `alertMs`, immediately unfreezing whenever any block in the sub-level's plot changes (configurable & hot-reloadable under `[physicsWatchdog]`).
+  - Zeroes soft-frozen body velocity using `Rapier3D.addLinearAngularVelocities(..., wakeUp = false)` before setting the freeze flag so soft-frozen bodies settle cleanly into native Rapier sleep instead of being re-woken each tick.
+
 ## [1.3.1] - 2026-12-30
 
 ### Fixed

@@ -26,6 +26,8 @@
     "chunk.SimulatedLodestoneChunkGuardMixin",
     "chunk.CreateControlledContraptionChunkGuardMixin",
     "chunk.AeronauticsPropellerChunkGuardMixin",
+    "chunk.LevelAcceleratorChunkGuardMixin",
+    "chunk.VoxelNeighborhoodStateChunkGuardMixin",
     "item.EntityGetterItemGuardMixin",
     "item.SubLevelEntityCollisionItemGuardMixin",
     "collision.SubLevelCollisionEntryGuardMixin",

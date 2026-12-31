@@ -26,6 +26,10 @@ final class ConfigManagerTest {
         assertEquals(SableGuardConfig.DEFAULT_PHYSICS_ALERT_MS, first.physicsAlertMs());
         assertEquals(SableGuardConfig.DEFAULT_PHYSICS_PROTECT_MS, first.physicsProtectMs());
         assertEquals(SableGuardConfig.DEFAULT_PHYSICS_MAX_STEP_DIVISOR, first.physicsMaxStepDivisor());
+        assertTrue(first.physicsStationaryJamGuardEnabled());
+        assertEquals(SableGuardConfig.DEFAULT_STATIONARY_JAM_COLLISIONS, first.physicsStationaryJamMinCollisions());
+        assertEquals(SableGuardConfig.DEFAULT_STATIONARY_JAM_SUSTAIN_TICKS, first.physicsStationaryJamSustainTicks());
+        assertEquals(SableGuardConfig.DEFAULT_STATIONARY_JAM_SOFT_FREEZE_TICKS, first.physicsStationaryJamSoftFreezeTicks());
         assertFalse(first.artOfForgingDragonMistGuard());
         assertFalse(first.areaEffectCloudChunkCapEnabled());
         assertEquals(SableGuardConfig.DEFAULT_MAX_AREA_EFFECT_CLOUDS_PER_CHUNK, first.maxAreaEffectCloudsPerChunk());
@@ -76,6 +80,7 @@ final class ConfigManagerTest {
 
         final String written = Files.readString(path);
         assertTrue(written.contains("[physicsWatchdog]"));
+        assertTrue(written.contains("stationaryJamGuardEnabled"));
         assertTrue(written.contains("[chunkLeakGuard]"));
         assertTrue(written.contains("[aviationGuards]"));
         assertTrue(written.contains("[collisionGuard]"));

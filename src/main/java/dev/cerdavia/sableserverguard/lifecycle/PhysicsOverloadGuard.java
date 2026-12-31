@@ -1,6 +1,7 @@
 package dev.cerdavia.sableserverguard.lifecycle;
 
 import dev.cerdavia.sableserverguard.access.PhysicsFrozenSubLevelAccess;
+import dev.cerdavia.sableserverguard.access.RapierPipelineBodyAccess;
 import dev.cerdavia.sableserverguard.config.ConfigManager;
 import dev.cerdavia.sableserverguard.config.SableGuardConfig;
 import dev.cerdavia.sableserverguard.diagnostics.GuardDiagnostics;
@@ -10,13 +11,16 @@ import dev.ryanhcode.sable.companion.math.BoundingBox3dc;
 import dev.ryanhcode.sable.companion.math.BoundingBox3ic;
 import dev.ryanhcode.sable.physics.config.PhysicsConfigData;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.ryanhcode.sable.sublevel.SubLevel;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.objects.Object2DoubleOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.network.chat.Component;
@@ -70,6 +74,7 @@ public final class PhysicsOverloadGuard {
 
     public static final class DimensionState {
         public final PhysicsOverloadPolicy.DimensionTracker tracker = new PhysicsOverloadPolicy.DimensionTracker();
+        public final PhysicsOverloadPolicy.StationaryJamTracker stationaryJamTracker = new PhysicsOverloadPolicy.StationaryJamTracker();
         final Object2IntOpenHashMap<UUID> collisionsByUuid = new Object2IntOpenHashMap<>();
         final Object2DoubleOpenHashMap<UUID> impulseSumByUuid = new Object2DoubleOpenHashMap<>();
         final Object2DoubleOpenHashMap<UUID> maxImpulseByUuid = new Object2DoubleOpenHashMap<>();
@@ -109,6 +114,58 @@ public final class PhysicsOverloadGuard {
 
     public static void clearAll() {
         DIMENSIONS.clear();
+    }
+
+    /**
+     * Zeroes linear & angular velocity on {@code subLevel} without waking its Rapier body when
+     * backed by {@code RapierPhysicsPipeline}, allowing soft-frozen bodies to settle into sleep.
+     */
+    public static void zeroVelocityQuietly(final PhysicsPipeline pipeline, final ServerSubLevel subLevel) {
+        if (pipeline == null || subLevel == null || subLevel.isRemoved()) {
+            return;
+        }
+        try {
+            if (pipeline instanceof RapierPipelineBodyAccess access) {
+                access.sableGuard$zeroVelocityWithoutWakeUp(subLevel);
+            } else {
+                pipeline.resetVelocity(subLevel);
+            }
+        } catch (final Throwable ignored) {
+            // Body may already be inactive or detached
+        }
+    }
+
+    /**
+     * Called when any block inside a SubLevel's plot changes: immediately clears stationary-jam
+     * tracking and unfreezes any automatic (non-manual) physics soft-freeze so player edits,
+     * switches, or repairs take effect instantaneously.
+     */
+    public static void onSubLevelBlockChanged(final ServerLevel level, final ServerSubLevel subLevel) {
+        if (subLevel == null) {
+            return;
+        }
+        final UUID uuid = subLevel.getUniqueId();
+        if (level != null && uuid != null) {
+            final DimensionState state = getStateIfPresent(level.dimension());
+            if (state != null) {
+                state.stationaryJamTracker.clear(uuid);
+            }
+        }
+        if (subLevel instanceof PhysicsFrozenSubLevelAccess pf
+                && !pf.sableGuard$isManuallyPhysicsFrozen()
+                && pf.sableGuard$getAutoPhysicsFrozenUntil() != Long.MIN_VALUE) {
+            pf.sableGuard$setAutoPhysicsFrozenUntil(Long.MIN_VALUE);
+        }
+    }
+
+    public static void onSubLevelRemoved(final ServerLevel level, final SubLevel subLevel) {
+        if (level == null || subLevel == null || subLevel.getUniqueId() == null) {
+            return;
+        }
+        final DimensionState state = getStateIfPresent(level.dimension());
+        if (state != null) {
+            state.stationaryJamTracker.clear(subLevel.getUniqueId());
+        }
     }
 
     /**
@@ -250,6 +307,10 @@ public final class PhysicsOverloadGuard {
             final long gameTime = level.getGameTime();
             final boolean escalated = decision.escalated();
             final boolean recovered = decision.recovered();
+
+            if (cfg.isStationaryJamGuardActive() && container != null) {
+                evaluateStationaryJamSubLevels(level, container, pipeline, state, cfg, gameTime);
+            }
 
             if (recovered && decision.currentTier() == PhysicsOverloadPolicy.Tier.NORMAL) {
                 LOGGER.info(
@@ -458,6 +519,99 @@ public final class PhysicsOverloadGuard {
         }
     }
 
+    private static void evaluateStationaryJamSubLevels(
+            final ServerLevel level,
+            final ServerSubLevelContainer container,
+            final PhysicsPipeline pipeline,
+            final DimensionState state,
+            final SableGuardConfig cfg,
+            final long gameTime
+    ) {
+        if (state.collisionsByUuid.isEmpty() && !state.stationaryJamTracker.hasAnyActiveStreak()) {
+            return;
+        }
+        final List<ServerSubLevel> subLevels = container.getAllSubLevels();
+        if (subLevels.isEmpty()) {
+            state.stationaryJamTracker.reset();
+            return;
+        }
+        final int minCols = cfg.physicsStationaryJamMinCollisions();
+        final int sustainTicks = cfg.physicsStationaryJamSustainTicks();
+        final int freezeTicks = cfg.physicsStationaryJamSoftFreezeTicks();
+        final Set<UUID> liveIds = state.stationaryJamTracker.hasAnyActiveStreak() ? new HashSet<>(subLevels.size()) : null;
+
+        for (int i = 0; i < subLevels.size(); i++) {
+            final ServerSubLevel sl = subLevels.get(i);
+            if (sl == null || sl.isRemoved()) {
+                continue;
+            }
+            final UUID uuid = sl.getUniqueId();
+            if (uuid == null) {
+                continue;
+            }
+            if (liveIds != null) {
+                liveIds.add(uuid);
+            }
+            final int cols = state.collisionsByUuid.getInt(uuid);
+            final boolean alreadyFrozen = sl instanceof PhysicsFrozenSubLevelAccess pf
+                    && pf.sableGuard$isPhysicsFrozen(gameTime);
+            final double linSpeed = sl.latestLinearVelocity != null ? sl.latestLinearVelocity.length() : 0.0D;
+            final double angSpeed = sl.latestAngularVelocity != null ? sl.latestAngularVelocity.length() : 0.0D;
+            final int forceGroups = sl.getQueuedForceGroups() != null ? sl.getQueuedForceGroups().size() : 0;
+
+            final boolean isJamming = PhysicsOverloadPolicy.isStationaryJamSample(
+                    linSpeed,
+                    angSpeed,
+                    forceGroups,
+                    cols,
+                    minCols,
+                    alreadyFrozen
+            );
+            if (!state.stationaryJamTracker.recordSample(uuid, isJamming, sustainTicks)) {
+                continue;
+            }
+            if (!(sl instanceof PhysicsFrozenSubLevelAccess pf)) {
+                continue;
+            }
+            // Zero velocity quietly BEFORE setting the frozen flag so the call is not blocked by our own guard
+            // and uses wakeUp=false so Rapier can immediately settle the jammed body to sleep.
+            zeroVelocityQuietly(pipeline, sl);
+            final long untilTick = gameTime + freezeTicks;
+            pf.sableGuard$setAutoPhysicsFrozenUntil(untilTick);
+            GuardDiagnostics.recordPhysicsStationaryJamFreeze();
+            GuardDiagnostics.recordPhysicsSoftFreeze();
+
+            final BoundingBox3dc gb = sl.boundingBox();
+            final double cx = gb != null ? 0.5D * (gb.minX() + gb.maxX()) : sl.logicalPose().position().x();
+            final double cy = gb != null ? 0.5D * (gb.minY() + gb.maxY()) : sl.logicalPose().position().y();
+            final double cz = gb != null ? 0.5D * (gb.minZ() + gb.maxZ()) : sl.logicalPose().position().z();
+            final String name = (sl.getName() != null && !sl.getName().isBlank())
+                    ? "\"" + sl.getName() + "\"(" + shortUuid(uuid) + ")"
+                    : shortUuid(uuid);
+            GuardDiagnostics.warnLimited(
+                    "stationary-jam-freeze:" + uuid,
+                    "[PhysicsWatchdog] Soft-froze stationary colliding sub-level {}@(%.0f,%.0f,%.0f) for {} ticks (col={}, sustain={}t, players={})"
+                            .replace("(%.0f,%.0f,%.0f)", String.format(java.util.Locale.ROOT, "(%.0f,%.0f,%.0f)", cx, cy, cz)),
+                    name,
+                    freezeTicks,
+                    cols,
+                    sustainTicks,
+                    findNearbyPlayerNames(level, cx, cy, cz)
+            );
+            final Component playerMsg = Component.literal(String.format(
+                    "§e[物理保护] 停泊结构 %s 持续穿模碰撞 (col=%d)，已自动无损柔和冻结 %.0f 秒（改船/拆修会立刻解冻）",
+                    name,
+                    cols,
+                    freezeTicks / 20.0D
+            ));
+            notifyNearbyPlayers(level, cx, cy, cz, playerMsg, true);
+        }
+
+        if (liveIds != null) {
+            state.stationaryJamTracker.retainOnly(liveIds);
+        }
+    }
+
     private static void applyAutoSoftFreeze(
             final ServerLevel level,
             final PhysicsPipeline pipeline,
@@ -488,14 +642,10 @@ public final class PhysicsOverloadGuard {
                 }
                 continue;
             }
+            // Zero velocity quietly BEFORE setting the frozen flag so the call is not self-canceled
+            // and uses wakeUp=false to let Rapier settle the body into sleep.
+            zeroVelocityQuietly(pipeline, rs.subLevel());
             pf.sableGuard$setAutoPhysicsFrozenUntil(untilTick);
-            if (pipeline != null) {
-                try {
-                    pipeline.resetVelocity(rs.subLevel());
-                } catch (final RuntimeException ignored) {
-                    // Body may be inactive
-                }
-            }
             GuardDiagnostics.recordPhysicsSoftFreeze();
             frozenNow++;
             LOGGER.warn(

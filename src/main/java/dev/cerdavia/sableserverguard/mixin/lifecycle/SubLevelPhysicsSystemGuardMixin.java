@@ -2,20 +2,30 @@ package dev.cerdavia.sableserverguard.mixin.lifecycle;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import dev.cerdavia.sableserverguard.access.PhysicsChunkTicketManagerAccess;
 import dev.cerdavia.sableserverguard.access.PhysicsFrozenSubLevelAccess;
 import dev.cerdavia.sableserverguard.access.VoidFrozenSubLevelAccess;
 import dev.cerdavia.sableserverguard.config.ConfigManager;
+import dev.cerdavia.sableserverguard.diagnostics.GuardDiagnostics;
+import dev.cerdavia.sableserverguard.lifecycle.BlockChangePhysicsFilter;
 import dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadGuard;
 import dev.ryanhcode.sable.api.physics.PhysicsPipeline;
+import dev.ryanhcode.sable.api.physics.object.ArbitraryPhysicsObject;
 import dev.ryanhcode.sable.api.sublevel.ServerSubLevelContainer;
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.physics.config.PhysicsConfigData;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.SubLevel;
+import dev.ryanhcode.sable.sublevel.plot.LevelPlot;
 import dev.ryanhcode.sable.sublevel.storage.SubLevelRemovalReason;
 import dev.ryanhcode.sable.sublevel.system.SubLevelPhysicsSystem;
+import dev.ryanhcode.sable.sublevel.system.ticket.PhysicsChunkTicketManager;
+import java.util.Collection;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunkSection;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -44,7 +54,18 @@ public abstract class SubLevelPhysicsSystemGuardMixin {
     private PhysicsPipeline pipeline;
 
     @Shadow
+    @Final
+    private PhysicsChunkTicketManager ticketManager;
+
+    @Shadow
+    @Final
+    private Collection<ArbitraryPhysicsObject> arbitraryObjects;
+
+    @Shadow
     private int currentSubstep;
+
+    @Shadow
+    public abstract void wakeUpObjectsAt(int x, int y, int z);
 
     @WrapOperation(
             method = "tick(Ldev/ryanhcode/sable/api/sublevel/SubLevelContainer;)V",
@@ -129,6 +150,74 @@ public abstract class SubLevelPhysicsSystemGuardMixin {
         }
         if (subLevel instanceof PhysicsFrozenSubLevelAccess pf) {
             pf.sableGuard$clearPhysicsFreeze();
+        }
+        PhysicsOverloadGuard.onSubLevelRemoved(this.level, subLevel);
+    }
+
+    @Inject(
+            method = "handleBlockChange(Lnet/minecraft/core/SectionPos;Lnet/minecraft/world/level/chunk/LevelChunkSection;IIILnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/world/level/block/state/BlockState;)V",
+            at = @At("HEAD"),
+            cancellable = true,
+            require = 1
+    )
+    private void sableGuard$fastSkipUntrackedOrNoOpBlockChange(
+            final SectionPos sectionPos,
+            final LevelChunkSection section,
+            final int localX,
+            final int localY,
+            final int localZ,
+            final BlockState oldState,
+            final BlockState newState,
+            final CallbackInfo ci
+    ) {
+        if (sectionPos == null || this.level == null) {
+            return;
+        }
+        final ServerSubLevelContainer container = SubLevelContainer.getContainer(this.level);
+        final boolean isPlot = container != null && container.inBounds(sectionPos.x(), sectionPos.z());
+        if (isPlot) {
+            // Immediately release any automatic stationary-jam / watchdog soft-freeze when a plot block changes.
+            final LevelPlot plot = container.getPlot(sectionPos.x(), sectionPos.z());
+            if (plot != null && plot.getSubLevel() instanceof ServerSubLevel sl) {
+                PhysicsOverloadGuard.onSubLevelBlockChanged(this.level, sl);
+            }
+            if (oldState == newState) {
+                GuardDiagnostics.recordBlockChangeFastSkip();
+                ci.cancel();
+            }
+            return;
+        }
+
+        if (oldState == newState) {
+            GuardDiagnostics.recordBlockChangeFastSkip();
+            ci.cancel();
+            return;
+        }
+
+        if (this.ticketManager instanceof PhysicsChunkTicketManagerAccess ticketAccess
+                && !ticketAccess.sableGuard$isSectionOrBoundaryNeighborTracked(sectionPos, localX, localY, localZ)) {
+            if (this.arbitraryObjects != null && !this.arbitraryObjects.isEmpty()) {
+                this.wakeUpObjectsAt(
+                        (sectionPos.x() << 4) + localX,
+                        (sectionPos.y() << 4) + localY,
+                        (sectionPos.z() << 4) + localZ
+                );
+            }
+            GuardDiagnostics.recordBlockChangeFastSkip();
+            ci.cancel();
+            return;
+        }
+
+        if (oldState != null && newState != null && oldState.getBlock() == newState.getBlock()) {
+            final BlockPos worldPos = new BlockPos(
+                    (sectionPos.x() << 4) + localX,
+                    (sectionPos.y() << 4) + localY,
+                    (sectionPos.z() << 4) + localZ
+            );
+            if (BlockChangePhysicsFilter.isSameBlockPhysicallyEquivalent(this.level, worldPos, oldState, newState)) {
+                GuardDiagnostics.recordBlockChangeFastSkip();
+                ci.cancel();
+            }
         }
     }
 

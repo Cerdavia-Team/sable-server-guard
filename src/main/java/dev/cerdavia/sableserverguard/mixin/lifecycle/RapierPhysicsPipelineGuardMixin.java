@@ -4,6 +4,9 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import dev.cerdavia.sableserverguard.access.PhysicsFrozenSubLevelAccess;
 import dev.cerdavia.sableserverguard.access.RapierPipelineBodyAccess;
+import dev.cerdavia.sableserverguard.chunk.NonLoadingChunkAccess;
+import dev.cerdavia.sableserverguard.chunk.SableNonLoadingScope;
+import dev.cerdavia.sableserverguard.config.ConfigManager;
 import dev.cerdavia.sableserverguard.diagnostics.GuardDiagnostics;
 import dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadGuard;
 import dev.ryanhcode.sable.Sable;
@@ -20,10 +23,13 @@ import dev.ryanhcode.sable.physics.impl.rapier.RapierPhysicsPipeline;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import dev.ryanhcode.sable.sublevel.plot.LevelPlot;
+import dev.ryanhcode.sable.util.LevelAccelerator;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
 import it.unimi.dsi.fastutil.objects.ReferenceList;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import org.joml.Quaterniondc;
@@ -63,11 +69,50 @@ public abstract class RapierPhysicsPipelineGuardMixin implements RapierPipelineB
     @Final
     private ReferenceList<PhysicsPipelineBody> queuedWakeUps;
 
+    @Shadow
+    public abstract Vector3d getLinearVelocity(PhysicsPipelineBody body, Vector3d dest);
+
+    @Shadow
+    public abstract Vector3d getAngularVelocity(PhysicsPipelineBody body, Vector3d dest);
+
+    @Unique
+    private final Vector3d sableGuard$quietLinVel = new Vector3d();
+
+    @Unique
+    private final Vector3d sableGuard$quietAngVel = new Vector3d();
+
     @Override
     public boolean sableGuard$isBodyActive(final ServerSubLevel subLevel) {
         return subLevel != null
                 && !subLevel.isRemoved()
                 && this.activeSubLevels.containsKey(Rapier3D.getID(subLevel));
+    }
+
+    @Override
+    public void sableGuard$zeroVelocityWithoutWakeUp(final ServerSubLevel subLevel) {
+        if (subLevel == null || this.level == null || this.sableGuard$isDetachedSubLevel(subLevel)) {
+            return;
+        }
+        final long sceneHandle = Rapier3D.getSceneHandle(this.level);
+        if (sceneHandle == 0L) {
+            return;
+        }
+        this.getLinearVelocity(subLevel, this.sableGuard$quietLinVel.zero());
+        this.getAngularVelocity(subLevel, this.sableGuard$quietAngVel.zero());
+        if (this.sableGuard$quietLinVel.lengthSquared() > 1.0E-10D
+                || this.sableGuard$quietAngVel.lengthSquared() > 1.0E-10D) {
+            Rapier3D.addLinearAngularVelocities(
+                    sceneHandle,
+                    Rapier3D.getID(subLevel),
+                    -this.sableGuard$quietLinVel.x,
+                    -this.sableGuard$quietLinVel.y,
+                    -this.sableGuard$quietLinVel.z,
+                    -this.sableGuard$quietAngVel.x,
+                    -this.sableGuard$quietAngVel.y,
+                    -this.sableGuard$quietAngVel.z,
+                    false
+            );
+        }
     }
 
     @Unique
@@ -168,6 +213,30 @@ public abstract class RapierPhysicsPipelineGuardMixin implements RapierPipelineB
         }
     }
 
+    @WrapOperation(
+            method = "handleChunkSectionAddition(Lnet/minecraft/world/level/chunk/LevelChunkSection;IIIZ)V",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Ldev/ryanhcode/sable/util/LevelAccelerator;getBlockState(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/state/BlockState;"
+            ),
+            require = 1
+    )
+    private BlockState sableGuard$nonLoadingSectionAdditionBlockState(
+            final LevelAccelerator accelerator,
+            final BlockPos pos,
+            final Operation<BlockState> original
+    ) {
+        if (!ConfigManager.get().chunkLeakGuardEnabled()) {
+            return original.call(accelerator, pos);
+        }
+        SableNonLoadingScope.enter();
+        try {
+            return original.call(accelerator, pos);
+        } finally {
+            SableNonLoadingScope.exit();
+        }
+    }
+
     @Inject(
             method = "handleBlockChange(Lnet/minecraft/core/SectionPos;Lnet/minecraft/world/level/chunk/LevelChunkSection;IIILnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/world/level/block/state/BlockState;)V",
             at = @At("HEAD"),
@@ -196,6 +265,32 @@ public abstract class RapierPhysicsPipelineGuardMixin implements RapierPipelineB
             this.sableGuard$noteGuardTrip(plot != null ? plot.getSubLevel() : sectionPos, "handleBlockChange");
             ci.cancel();
         }
+    }
+
+    @WrapOperation(
+            method = "handleBlockChange(Lnet/minecraft/core/SectionPos;Lnet/minecraft/world/level/chunk/LevelChunkSection;IIILnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/world/level/block/state/BlockState;)V",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Lnet/minecraft/server/level/ServerLevel;getBlockState(Lnet/minecraft/core/BlockPos;)Lnet/minecraft/world/level/block/state/BlockState;"
+            ),
+            require = 1
+    )
+    private BlockState sableGuard$nonLoadingBlockChangeNeighborState(
+            final ServerLevel serverLevel,
+            final BlockPos neighborPos,
+            final Operation<BlockState> original
+    ) {
+        if (!ConfigManager.get().chunkLeakGuardEnabled()) {
+            return original.call(serverLevel, neighborPos);
+        }
+        if (serverLevel.isOutsideBuildHeight(neighborPos)) {
+            return Blocks.VOID_AIR.defaultBlockState();
+        }
+        if (serverLevel.getChunkSource().getChunkNow(neighborPos.getX() >> 4, neighborPos.getZ() >> 4) == null) {
+            GuardDiagnostics.recordChunkReadGuardHit();
+            return Blocks.AIR.defaultBlockState();
+        }
+        return NonLoadingChunkAccess.getBlockStateIfLoaded(serverLevel, neighborPos, Blocks.AIR.defaultBlockState());
     }
 
     @Inject(

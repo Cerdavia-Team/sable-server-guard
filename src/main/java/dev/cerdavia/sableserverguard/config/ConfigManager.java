@@ -119,6 +119,14 @@ public final class ConfigManager {
                 "Duration in ticks of an automatic temporary soft-freeze before auto-probing recovery [20..6000] (default 100 = 5s).");
         dirty |= ensureDefault(physicsWatchdog, "maxStepDivisor", defaults.physicsMaxStepDivisor(),
                 "Maximum physics step pacing divisor under severe Tier 3 overload (1=disabled, 2=10Hz, 4=5Hz) [1..8] (default 4).");
+        dirty |= ensureDefault(physicsWatchdog, "stationaryJamGuardEnabled", defaults.physicsStationaryJamGuardEnabled(),
+                "Targeted non-destructive soft-freeze for parked/stationary sub-levels (v<0.05, w<0.05, forceGroups==0) that continuously emit high collision counts even when dimension EMA is below alertMs; immediately unfreezes on plot block change (hot-reloadable).");
+        dirty |= ensureDefault(physicsWatchdog, "stationaryJamMinCollisions", defaults.physicsStationaryJamMinCollisions(),
+                "Minimum per-tick Rapier collision pairs on a stationary zero-force sub-level to count toward stationary-jam soft-freeze [4..1000] (default 32).");
+        dirty |= ensureDefault(physicsWatchdog, "stationaryJamSustainTicks", defaults.physicsStationaryJamSustainTicks(),
+                "Consecutive ticks a stationary sub-level must stay at/above stationaryJamMinCollisions before targeted soft-freeze [10..1200] (default 60 = 3s).");
+        dirty |= ensureDefault(physicsWatchdog, "stationaryJamSoftFreezeTicks", defaults.physicsStationaryJamSoftFreezeTicks(),
+                "Duration in ticks of a stationary-jam targeted soft-freeze before probing recovery [40..6000] (default 200 = 10s).");
 
         final CommentedConfig chunkLeakGuard = ensureSection(root, "chunkLeakGuard",
                 "Non-loading chunk read guards that prevent perpetual Ticket[unknown 33] (23x23 = 529 chunk) leaks in Create / Simulated / Aeronautics.");
@@ -190,6 +198,10 @@ public final class ConfigManager {
                 readBoolean(physicsWatchdog, "autoFreezeSuspects", defaults.physicsAutoFreezeSuspects()),
                 readInt(physicsWatchdog, "softFreezeTicks", defaults.physicsSoftFreezeTicks()),
                 readInt(physicsWatchdog, "maxStepDivisor", defaults.physicsMaxStepDivisor()),
+                readBoolean(physicsWatchdog, "stationaryJamGuardEnabled", defaults.physicsStationaryJamGuardEnabled()),
+                readInt(physicsWatchdog, "stationaryJamMinCollisions", defaults.physicsStationaryJamMinCollisions()),
+                readInt(physicsWatchdog, "stationaryJamSustainTicks", defaults.physicsStationaryJamSustainTicks()),
+                readInt(physicsWatchdog, "stationaryJamSoftFreezeTicks", defaults.physicsStationaryJamSoftFreezeTicks()),
                 readBoolean(chunkLeakGuard, "enabled", defaults.chunkLeakGuardEnabled()),
                 readBoolean(aviationGuards, "enabled", defaults.aviationGuardsEnabled()),
                 readBoolean(itemIsolation, "enabled", defaults.itemIsolationEnabled()),

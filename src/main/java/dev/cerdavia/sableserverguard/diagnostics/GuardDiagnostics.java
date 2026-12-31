@@ -47,6 +47,7 @@ public final class GuardDiagnostics {
     private static final LongAdder PHYSICS_STEP_SKIPS = new LongAdder();
     private static final LongAdder PHYSICS_SOFT_FREEZES = new LongAdder();
     private static final LongAdder PHYSICS_SUBSTEP_CAPS = new LongAdder();
+    private static final LongAdder PHYSICS_STATIONARY_JAM_FREEZES = new LongAdder();
 
     // Collision guard circuit-breaker counters (cold anomaly paths, always tracked)
     private static final LongAdder COLLISION_NON_FINITE_TRIPS = new LongAdder();
@@ -59,6 +60,7 @@ public final class GuardDiagnostics {
     private static final LongAdder COLLISION_PLOT_PRUNES = new LongAdder();
     private static final LongAdder COLLISION_TNT_BYPASSES = new LongAdder();
     private static final LongAdder CHUNK_READ_GUARD_HITS = new LongAdder();
+    private static final LongAdder BLOCK_CHANGE_FAST_SKIPS = new LongAdder();
 
     private GuardDiagnostics() {
     }
@@ -203,6 +205,10 @@ public final class GuardDiagnostics {
         PHYSICS_SUBSTEP_CAPS.increment();
     }
 
+    public static void recordPhysicsStationaryJamFreeze() {
+        PHYSICS_STATIONARY_JAM_FREEZES.increment();
+    }
+
     public static void recordCollisionNonFiniteTrip() {
         COLLISION_NON_FINITE_TRIPS.increment();
     }
@@ -245,6 +251,12 @@ public final class GuardDiagnostics {
         }
     }
 
+    public static void recordBlockChangeFastSkip() {
+        if (trackBypassCounters) {
+            BLOCK_CHANGE_FAST_SKIPS.increment();
+        }
+    }
+
     public static Snapshot snapshot() {
         final int trackedKeys;
         synchronized (WARN_LOCK) {
@@ -276,6 +288,7 @@ public final class GuardDiagnostics {
                 PHYSICS_STEP_SKIPS.sum(),
                 PHYSICS_SOFT_FREEZES.sum(),
                 PHYSICS_SUBSTEP_CAPS.sum(),
+                PHYSICS_STATIONARY_JAM_FREEZES.sum(),
                 COLLISION_NON_FINITE_TRIPS.sum(),
                 COLLISION_SPEED_LIMIT_TRIPS.sum(),
                 COLLISION_VOLUME_CAP_TRIPS.sum(),
@@ -283,7 +296,8 @@ public final class GuardDiagnostics {
                 SUB_LEVEL_BLOCK_COLLISION_BYPASSES.sum(),
                 COLLISION_PLOT_PRUNES.sum(),
                 COLLISION_TNT_BYPASSES.sum(),
-                CHUNK_READ_GUARD_HITS.sum()
+                CHUNK_READ_GUARD_HITS.sum(),
+                BLOCK_CHANGE_FAST_SKIPS.sum()
         );
     }
 
@@ -315,6 +329,7 @@ public final class GuardDiagnostics {
         PHYSICS_STEP_SKIPS.reset();
         PHYSICS_SOFT_FREEZES.reset();
         PHYSICS_SUBSTEP_CAPS.reset();
+        PHYSICS_STATIONARY_JAM_FREEZES.reset();
         COLLISION_NON_FINITE_TRIPS.reset();
         COLLISION_SPEED_LIMIT_TRIPS.reset();
         COLLISION_VOLUME_CAP_TRIPS.reset();
@@ -323,6 +338,7 @@ public final class GuardDiagnostics {
         COLLISION_PLOT_PRUNES.reset();
         COLLISION_TNT_BYPASSES.reset();
         CHUNK_READ_GUARD_HITS.reset();
+        BLOCK_CHANGE_FAST_SKIPS.reset();
     }
 
     public record Snapshot(
@@ -351,6 +367,7 @@ public final class GuardDiagnostics {
             long physicsStepSkips,
             long physicsSoftFreezes,
             long physicsSubstepCaps,
+            long physicsStationaryJamFreezes,
             long collisionNonFiniteTrips,
             long collisionSpeedLimitTrips,
             long collisionVolumeCapTrips,
@@ -358,7 +375,8 @@ public final class GuardDiagnostics {
             long subLevelBlockCollisionBypasses,
             long collisionPlotPrunes,
             long collisionTntBypasses,
-            long chunkReadGuardHits
+            long chunkReadGuardHits,
+            long blockChangeFastSkips
     ) {
     }
 }

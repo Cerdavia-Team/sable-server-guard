@@ -1320,4 +1320,194 @@ public final class SableGuardGameTests {
             }
         });
     }
+
+    @GameTest(template = "empty", batch = "chunk_read_guard", timeoutTicks = 120)
+    public static void levelAcceleratorAndVoxelNeighborhoodDoNotLoadUnloadedNeighbors(final GameTestHelper helper) {
+        final SableGuardConfig previous = ConfigManager.get();
+        ConfigManager.overrideForTests(withBypassCounters(true, false));
+        GuardDiagnostics.reset();
+
+        final ServerLevel level = helper.getLevel();
+        final BlockPos origin = helper.absolutePos(new BlockPos(2, 64, 2));
+        // Pick a far chunk coordinate far away from spawn/test chunks so adjacent chunk (cx+1, cz) is unloaded.
+        final int farCx = (origin.getX() >> 4) + 120;
+        final int farCz = (origin.getZ() >> 4) + 120;
+        final int adjCx = farCx + 1;
+
+        try {
+            if (level.getChunkSource().getChunkNow(adjCx, farCz) != null) {
+                helper.fail("Expected adjacent test chunk (" + adjCx + "," + farCz + ") to start unloaded");
+                return;
+            }
+            final var loadedChunkAccess = level.getChunkSource().getChunk(farCx, farCz, ChunkStatus.FULL, true);
+            if (!(loadedChunkAccess instanceof net.minecraft.world.level.chunk.LevelChunk loadedChunk)) {
+                helper.fail("Failed to load test center chunk (" + farCx + "," + farCz + ")");
+                return;
+            }
+            final BlockPos borderPos = new BlockPos((farCx << 4) + 15, 64, (farCz << 4) + 8);
+            loadedChunk.setBlockState(borderPos, Blocks.STONE.defaultBlockState(), false);
+
+            final var accelerator = new dev.ryanhcode.sable.util.LevelAccelerator(level);
+            // 1. VoxelNeighborhoodState.getState on borderPos queries (borderPos.east()) in unloaded adjCx.
+            final var state = dev.ryanhcode.sable.physics.chunk.VoxelNeighborhoodState.getState(
+                    accelerator, borderPos, loadedChunk);
+            if (state == null) {
+                helper.fail("VoxelNeighborhoodState.getState returned null");
+                return;
+            }
+            if (level.getChunkSource().getChunkNow(adjCx, farCz) != null) {
+                helper.fail("VoxelNeighborhoodState.getState synchronously loaded adjacent chunk (" + adjCx + "," + farCz + ")!");
+                return;
+            }
+            if (GuardDiagnostics.snapshot().chunkReadGuardHits() < 1L) {
+                helper.fail("Expected LevelAcceleratorChunkGuardMixin to record chunkReadGuardHits >= 1, got "
+                        + GuardDiagnostics.snapshot());
+                return;
+            }
+            // 2. Null-safe getBlockState and scoped getFluidState fallbacks never NPE.
+            final var nullBlock = accelerator.getBlockState(null, borderPos);
+            if (!nullBlock.isAir()) {
+                helper.fail("Expected AIR fallback for null LevelChunk, got " + nullBlock);
+                return;
+            }
+            final BlockPos adjPos = borderPos.east();
+            dev.cerdavia.sableserverguard.chunk.SableNonLoadingScope.enter();
+            final net.minecraft.world.level.material.FluidState fluid;
+            try {
+                fluid = accelerator.getFluidState(adjPos);
+            } finally {
+                dev.cerdavia.sableserverguard.chunk.SableNonLoadingScope.exit();
+            }
+            if (!fluid.isEmpty()) {
+                helper.fail("Expected EMPTY fluid fallback for unloaded chunk, got " + fluid);
+                return;
+            }
+            if (level.getChunkSource().getChunkNow(adjCx, farCz) != null) {
+                helper.fail("Scoped LevelAccelerator.getFluidState loaded adjacent chunk!");
+                return;
+            }
+            helper.succeed();
+        } finally {
+            ConfigManager.overrideForTests(previous);
+        }
+    }
+
+    @GameTest(template = "empty", batch = "lifecycle", timeoutTicks = 120)
+    public static void blockChangeFastSkipAndStationaryJamSoftFreezeWorkCleanly(final GameTestHelper helper) {
+        final SableGuardConfig previous = ConfigManager.get();
+        final SableGuardConfig testCfg = new SableGuardConfig(
+                true, true, false, SableGuardConfig.DEFAULT_VOID_FREEZE_DEPTH,
+                true, true, SableGuardConfig.DEFAULT_SOFT_ALTITUDE_CEILING_Y, true, true,
+                true, 12.0D, 18.0D, 40, 25.0D, true, 100, 4,
+                true, 16, 10, 100,
+                true, previous.aviationGuardsEnabled(), true, true, true,
+                true, true, SableGuardConfig.DEFAULT_MAX_MOTION_SPEED, true,
+                SableGuardConfig.DEFAULT_MAX_LOCAL_BLOCK_SCAN_VOLUME, false,
+                false, false, SableGuardConfig.DEFAULT_MAX_AREA_EFFECT_CLOUDS_PER_CHUNK,
+                512, 100, true
+        );
+        ConfigManager.overrideForTests(testCfg);
+        GuardDiagnostics.reset();
+        dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadGuard.clearAll();
+
+        final ServerLevel level = helper.getLevel();
+        final ServerSubLevelContainer container = SubLevelContainer.getContainer(level);
+        final var physicsSystem = container.physicsSystem();
+        final var pipeline = physicsSystem.getPipeline();
+
+        final BlockPos shipPos = helper.absolutePos(new BlockPos(2, 3, 2));
+        level.setBlockAndUpdate(shipPos, Blocks.STONE.defaultBlockState());
+        final ServerSubLevel ship = assemble(level, shipPos, List.of(shipPos));
+        ship.setName("DockedCargo");
+
+        try {
+            // 1. Untracked far overworld section must fast-skip handleBlockChange.
+            final var farSectionPos = net.minecraft.core.SectionPos.of((shipPos.getX() >> 4) + 50, 4, (shipPos.getZ() >> 4) + 50);
+            final var dummySection = new net.minecraft.world.level.chunk.LevelChunkSection(
+                    level.registryAccess().registryOrThrow(net.minecraft.core.registries.Registries.BIOME));
+            final long skipsBeforeUntracked = GuardDiagnostics.snapshot().blockChangeFastSkips();
+            physicsSystem.handleBlockChange(
+                    farSectionPos, dummySection, 8, 8, 8,
+                    Blocks.STONE.defaultBlockState(), Blocks.DIRT.defaultBlockState());
+            final long skipsAfterUntracked = GuardDiagnostics.snapshot().blockChangeFastSkips();
+            if (skipsAfterUntracked <= skipsBeforeUntracked) {
+                helper.fail("Expected untracked section handleBlockChange to fast-skip, before="
+                        + skipsBeforeUntracked + ", after=" + skipsAfterUntracked);
+                return;
+            }
+
+            // 2. Same-block physically equivalent change (Redstone Lamp LIT flip) vs shape-changing flip (Trapdoor OPEN).
+            final var lampOff = Blocks.REDSTONE_LAMP.defaultBlockState();
+            final var lampOn = lampOff.setValue(net.minecraft.world.level.block.RedstoneLampBlock.LIT, true);
+            if (!dev.cerdavia.sableserverguard.lifecycle.BlockChangePhysicsFilter.isSameBlockPhysicallyEquivalent(
+                    level, shipPos, lampOff, lampOn)) {
+                helper.fail("Expected RedstoneLamp LIT toggle to be classified as physically equivalent");
+                return;
+            }
+            final var trapClosed = Blocks.OAK_TRAPDOOR.defaultBlockState();
+            final var trapOpen = trapClosed.setValue(net.minecraft.world.level.block.TrapDoorBlock.OPEN, true);
+            if (dev.cerdavia.sableserverguard.lifecycle.BlockChangePhysicsFilter.isSameBlockPhysicallyEquivalent(
+                    level, shipPos, trapClosed, trapOpen)) {
+                helper.fail("TrapDoor OPEN toggle changes collision shape and must NOT be classified as equivalent");
+                return;
+            }
+
+            // 3. Stationary high-collision sub-level auto soft-freezes even when dimension EMA is low (2.0ms < 12ms).
+            ship.latestLinearVelocity.zero();
+            ship.latestAngularVelocity.zero();
+            for (int tick = 0; tick < 12; tick++) {
+                for (int c = 0; c < 20; c++) {
+                    dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadGuard.recordSubLevelCollision(
+                            level, ship.getUniqueId(), 5.0D);
+                }
+                dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadGuard.afterPhysicsTick(
+                        level, container, pipeline, 2.0D);
+            }
+            final var dimState = dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadGuard.getStateIfPresent(level.dimension());
+            if (dimState == null || dimState.tracker.tier() != dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadPolicy.Tier.NORMAL) {
+                helper.fail("Expected dimension watchdog tier to stay NORMAL at 2.0ms, got "
+                        + (dimState == null ? "null" : dimState.tracker.tier()));
+                return;
+            }
+            if (!(ship instanceof dev.cerdavia.sableserverguard.access.PhysicsFrozenSubLevelAccess pf)
+                    || !pf.sableGuard$isPhysicsFrozenNow()) {
+                helper.fail("Expected stationary high-collision sub-level to be auto soft-frozen");
+                return;
+            }
+            if (GuardDiagnostics.snapshot().physicsStationaryJamFreezes() < 1L) {
+                helper.fail("Expected physicsStationaryJamFreezes >= 1, got " + GuardDiagnostics.snapshot());
+                return;
+            }
+
+            // 4. Plot block change immediately unfreezes automatic soft-freeze.
+            final var plotChunk = ship.getPlot().getLoadedChunks().iterator().next().getChunk();
+            final var plotSectionPos = net.minecraft.core.SectionPos.of(plotChunk.getPos().x, 4, plotChunk.getPos().z);
+            physicsSystem.handleBlockChange(
+                    plotSectionPos, dummySection, 1, 1, 1,
+                    Blocks.STONE.defaultBlockState(), Blocks.STONE.defaultBlockState());
+            if (pf.sableGuard$isPhysicsFrozenNow()) {
+                helper.fail("Expected plot block change to immediately unfreeze automatic stationary-jam soft-freeze");
+                return;
+            }
+
+            // 5. Manual freeze must NOT be released by a plot block change.
+            pf.sableGuard$setManualPhysicsFrozen(true);
+            physicsSystem.handleBlockChange(
+                    plotSectionPos, dummySection, 1, 1, 1,
+                    Blocks.STONE.defaultBlockState(), Blocks.STONE.defaultBlockState());
+            if (!pf.sableGuard$isManuallyPhysicsFrozen()) {
+                helper.fail("Manual freeze must remain active after plot block change");
+                return;
+            }
+            pf.sableGuard$clearPhysicsFreeze();
+            helper.succeed();
+        } finally {
+            if (!ship.isRemoved()) {
+                container.removeSubLevel(ship, SubLevelRemovalReason.REMOVED);
+            }
+            container.processSubLevelRemovals();
+            dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadGuard.clearAll();
+            ConfigManager.overrideForTests(previous);
+        }
+    }
 }

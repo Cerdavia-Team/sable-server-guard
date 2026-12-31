@@ -73,6 +73,8 @@ final class SableGuardMixinPluginTest {
     private static final String LODESTONE_CHUNK = MixinPolicy.CHUNK_PREFIX + "SimulatedLodestoneChunkGuardMixin";
     private static final String CREATE_CONTRAPTION_CHUNK = MixinPolicy.CHUNK_PREFIX + "CreateControlledContraptionChunkGuardMixin";
     private static final String AERO_PROPELLER_CHUNK = MixinPolicy.CHUNK_PREFIX + "AeronauticsPropellerChunkGuardMixin";
+    private static final String LEVEL_ACCEL_CHUNK = MixinPolicy.CHUNK_PREFIX + "LevelAcceleratorChunkGuardMixin";
+    private static final String VOXEL_NEIGHBOR_CHUNK = MixinPolicy.CHUNK_PREFIX + "VoxelNeighborhoodStateChunkGuardMixin";
     private static final String DRAGON_MIST = MixinPolicy.OPTIONAL_PREFIX + "DragonMistEffectGuardMixin";
     private static final String ITEM_GETTER = MixinPolicy.ITEM_PREFIX + "EntityGetterItemGuardMixin";
     private static final String ITEM_SUB_COLLISION = MixinPolicy.ITEM_PREFIX + "SubLevelEntityCollisionItemGuardMixin";
@@ -107,6 +109,8 @@ final class SableGuardMixinPluginTest {
         assertFalse(MixinPolicy.shouldApply(AERO_PROPELLER_CHUNK, cfg, false, true, true, false, true),
                 "Aeronautics propeller chunk guard must skip cleanly when aeronautics is absent");
         assertTrue(MixinPolicy.shouldApply(RIGID_BODY, cfg, false, false, false, false, false));
+        assertTrue(MixinPolicy.shouldApply(LEVEL_ACCEL_CHUNK, cfg, false, false, false, false, false, false));
+        assertTrue(MixinPolicy.shouldApply(VOXEL_NEIGHBOR_CHUNK, cfg, false, false, false, false, false, false));
         assertTrue(MixinPolicy.shouldApply(RAPIER_PIPELINE, cfg, false, false, false, false, false, true));
         assertFalse(MixinPolicy.shouldApply(RAPIER_PIPELINE, cfg, false, false, false, false, false, false));
         assertTrue(MixinPolicy.shouldApply(RAPIER_ROPE, cfg, false, false, false, false, false, true));
@@ -200,6 +204,8 @@ final class SableGuardMixinPluginTest {
         assertFalse(MixinPolicy.shouldApply(LODESTONE_CHUNK, noChunkLeak, false));
         assertFalse(MixinPolicy.shouldApply(CREATE_CONTRAPTION_CHUNK, noChunkLeak, false));
         assertFalse(MixinPolicy.shouldApply(AERO_PROPELLER_CHUNK, noChunkLeak, false));
+        assertFalse(MixinPolicy.shouldApply(LEVEL_ACCEL_CHUNK, noChunkLeak, false));
+        assertFalse(MixinPolicy.shouldApply(VOXEL_NEIGHBOR_CHUNK, noChunkLeak, false));
         assertTrue(MixinPolicy.shouldApply(BOUND_BE, noChunkLeak, false));
 
         final SableGuardConfig noItems = new SableGuardConfig(

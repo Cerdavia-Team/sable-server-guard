@@ -182,4 +182,42 @@ final class PhysicsOverloadPolicyTest {
         assertTrue(tracker.shouldEmitWatchdogAlert(1800L, PhysicsOverloadPolicy.Tier.SUBSTEP_REDUCED, true, 200L));
         assertTrue(tracker.shouldNotifyOps(1800L, PhysicsOverloadPolicy.Tier.SUBSTEP_REDUCED, true, 600L));
     }
+
+    @Test
+    void stationaryJamPolicyTriggersAfterSustainAndIgnoresMovingOrForcedShips() {
+        assertTrue(PhysicsOverloadPolicy.isStationaryJamSample(0.0, 0.0, 0, 32, 32, false));
+        assertTrue(PhysicsOverloadPolicy.isStationaryJamSample(0.04, 0.04, 0, 100, 32, false));
+        // Below collision threshold, moving, rotating, active force groups, or already frozen -> never stationary jam
+        assertFalse(PhysicsOverloadPolicy.isStationaryJamSample(0.0, 0.0, 0, 31, 32, false));
+        assertFalse(PhysicsOverloadPolicy.isStationaryJamSample(0.10, 0.0, 0, 100, 32, false));
+        assertFalse(PhysicsOverloadPolicy.isStationaryJamSample(0.0, 0.10, 0, 100, 32, false));
+        assertFalse(PhysicsOverloadPolicy.isStationaryJamSample(0.0, 0.0, 1, 100, 32, false));
+        assertFalse(PhysicsOverloadPolicy.isStationaryJamSample(0.0, 0.0, 0, 100, 32, true));
+
+        final var tracker = new PhysicsOverloadPolicy.StationaryJamTracker();
+        final UUID idA = UUID.randomUUID();
+        final UUID idB = UUID.randomUUID();
+
+        // 59 ticks does not trigger yet; 60th triggers and resets streak
+        for (int t = 1; t <= 59; t++) {
+            assertFalse(tracker.recordSample(idA, true, 60));
+            assertEquals(t, tracker.streakOf(idA));
+        }
+        assertTrue(tracker.recordSample(idA, true, 60));
+        assertEquals(0, tracker.streakOf(idA));
+
+        // Any non-jamming tick resets streak cleanly
+        assertFalse(tracker.recordSample(idB, true, 10));
+        assertFalse(tracker.recordSample(idB, true, 10));
+        assertEquals(2, tracker.streakOf(idB));
+        assertFalse(tracker.recordSample(idB, false, 10));
+        assertEquals(0, tracker.streakOf(idB));
+
+        // retainOnly evicts unloaded sub-level UUIDs
+        tracker.recordSample(idA, true, 60);
+        tracker.recordSample(idB, true, 60);
+        tracker.retainOnly(java.util.Set.of(idA));
+        assertEquals(1, tracker.streakOf(idA));
+        assertEquals(0, tracker.streakOf(idB));
+    }
 }
