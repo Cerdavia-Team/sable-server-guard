@@ -1321,7 +1321,7 @@ public final class SableGuardGameTests {
         });
     }
 
-    @GameTest(template = "empty", batch = "chunk_read_guard", timeoutTicks = 120)
+    @GameTest(template = "empty", batch = "level_accelerator_guard", timeoutTicks = 120)
     public static void levelAcceleratorAndVoxelNeighborhoodDoNotLoadUnloadedNeighbors(final GameTestHelper helper) {
         final SableGuardConfig previous = ConfigManager.get();
         ConfigManager.overrideForTests(withBypassCounters(true, false));
@@ -1507,6 +1507,150 @@ public final class SableGuardGameTests {
             }
             container.processSubLevelRemovals();
             dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadGuard.clearAll();
+            ConfigManager.overrideForTests(previous);
+        }
+    }
+
+    @GameTest(template = "empty", batch = "reentrancy_guard", timeoutTicks = 120)
+    public static void fragileBlockCollisionReentrancyDoesNotDeadlockRapier(final GameTestHelper helper) {
+        final SableGuardConfig previous = ConfigManager.get();
+        ConfigManager.overrideForTests(SableGuardConfig.defaults());
+        GuardDiagnostics.reset();
+        dev.cerdavia.sableserverguard.lifecycle.RapierStepReentrancyGuard.resetForTests();
+
+        final ServerLevel level = helper.getLevel();
+        final ServerSubLevelContainer container = SubLevelContainer.getContainer(level);
+        final var physicsSystem = container.physicsSystem();
+        final var pipeline = physicsSystem.getPipeline();
+
+        // Use a low-coordinate sky arena so Rapier's internal f32 solver has full sub-millimeter precision
+        // (GameTestServer places empty templates at random +/-15M coords where f32 ULP >= 1.0 block).
+        final BlockPos origin = new BlockPos(64, 100, 64);
+        final BlockPos shipStart = origin.offset(0, 1, 1);
+        final int baseCx = origin.getX() >> 4;
+        final int baseCz = origin.getZ() >> 4;
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                level.setChunkForced(baseCx + dx, baseCz + dz, true);
+                level.getChunkSource().getChunk(baseCx + dx, baseCz + dz, ChunkStatus.FULL, true);
+            }
+        }
+        final List<BlockPos> fragileWall = new ArrayList<>();
+        // #sable:fragile includes minecraft:melon, minecraft:pumpkin, minecraft:ice, #minecraft:leaves (non-persistent).
+        // Place a 2-thick fragile wall at dx=2..3 so the sub-level accelerates cleanly across the 1-block gap and impacts at >15 m/s.
+        for (int dx = 2; dx <= 3; dx++) {
+            for (int dy = -1; dy <= 3; dy++) {
+                for (int dz = -1; dz <= 3; dz++) {
+                    final BlockPos fp = origin.offset(dx, dy, dz);
+                    level.setBlockAndUpdate(fp, Blocks.MELON.defaultBlockState());
+                    fragileWall.add(fp);
+                }
+            }
+        }
+        // Place complex uncached voxel shapes adjacent to the fragile wall so breaking melon
+        // forces RapierVoxelColliderBakery -> Rapier3D.newVoxelCollider(Native) if re-entered.
+        final BlockPos adjacentComplexA = origin.offset(4, 1, 1);
+        final BlockPos adjacentComplexB = origin.offset(2, 4, 1);
+        level.setBlockAndUpdate(adjacentComplexA, Blocks.LECTERN.defaultBlockState());
+        level.setBlockAndUpdate(adjacentComplexB, Blocks.BREWING_STAND.defaultBlockState());
+
+        level.setBlockAndUpdate(shipStart, Blocks.IRON_BLOCK.defaultBlockState());
+        final ServerSubLevel ram = assemble(level, shipStart, List.of(shipStart));
+        ram.setName("FragileImpactRam");
+
+        try {
+            final RigidBodyHandle handle = RigidBodyHandle.of(ram);
+            if (handle == null || !handle.isValid()) {
+                helper.fail("Expected valid RigidBodyHandle for fragile-impact ram sub-level");
+                return;
+            }
+            final var melonCb = dev.ryanhcode.sable.api.block.BlockWithSubLevelCollisionCallback.sable$getCallback(
+                    Blocks.MELON.defaultBlockState());
+            // Tick physicsSystem once first so Sable uploads the surrounding terrain chunk section into Rapier,
+            // then drive the sub-level straight into the fragile melon wall well above 4.0 m/s.
+            physicsSystem.tick(container);
+            if (pipeline != null) {
+                pipeline.wakeUp(ram);
+            }
+            handle.addLinearAndAngularVelocity(new Vector3d(18.0D, 0.5D, 0.0D), new Vector3d());
+
+            int brokenFragile = 0;
+            for (int tick = 0; tick < 15; tick++) {
+                physicsSystem.tick(container);
+                brokenFragile = 0;
+                for (final BlockPos fp : fragileWall) {
+                    if (level.getBlockState(fp).isAir()) {
+                        brokenFragile++;
+                    }
+                }
+                if (brokenFragile > 0) {
+                    break;
+                }
+                if (pipeline != null) {
+                    pipeline.wakeUp(ram);
+                }
+                handle.addLinearAndAngularVelocity(new Vector3d(6.0D, 0.5D, 0.0D), new Vector3d());
+            }
+
+            if (brokenFragile == 0) {
+                final var p = ram.logicalPose().position();
+                final var v = handle.getLinearVelocity();
+                helper.fail(String.format(
+                        "Expected high-speed ram to shatter melon during Rapier3D.step; cb=%s removed=%s pos=(%.2f,%.2f,%.2f) start=(%d,%d,%d) vel=(%.2f,%.2f,%.2f) deferred=%d",
+                        melonCb, ram.isRemoved(), p.x(), p.y(), p.z(),
+                        shipStart.getX(), shipStart.getY(), shipStart.getZ(),
+                        v.x(), v.y(), v.z(),
+                        GuardDiagnostics.snapshot().reentrantPhysicsOpsDeferred()
+                ));
+                return;
+            }
+            final long deferredAfterCrashTest = GuardDiagnostics.snapshot().reentrantPhysicsOpsDeferred();
+            if (deferredAfterCrashTest < 1L) {
+                helper.fail("Expected RapierPhysicsPipelineGuardMixin to defer re-entrant handleBlockChange during Rapier3D.step, got "
+                        + GuardDiagnostics.snapshot());
+                return;
+            }
+            if (dev.cerdavia.sableserverguard.lifecycle.RapierStepReentrancyGuard.isInNativeStep()
+                    || dev.cerdavia.sableserverguard.lifecycle.RapierStepReentrancyGuard.pendingCountForTests() != 0) {
+                helper.fail("RapierStepReentrancyGuard did not flush cleanly after Rapier3D.step");
+                return;
+            }
+
+            // Also verify direct deferral & flush of onStatsChanged while inside a simulated native step bracket.
+            if (pipeline != null) {
+                dev.cerdavia.sableserverguard.lifecycle.RapierStepReentrancyGuard.enterNativeStep();
+                try {
+                    pipeline.onStatsChanged(ram);
+                    if (dev.cerdavia.sableserverguard.lifecycle.RapierStepReentrancyGuard.pendingCountForTests() != 1) {
+                        helper.fail("Expected onStatsChanged during native step to enqueue 1 deferred op");
+                        return;
+                    }
+                } finally {
+                    dev.cerdavia.sableserverguard.lifecycle.RapierStepReentrancyGuard.exitNativeStepAndFlush();
+                }
+                if (dev.cerdavia.sableserverguard.lifecycle.RapierStepReentrancyGuard.pendingCountForTests() != 0) {
+                    helper.fail("Expected deferred onStatsChanged to flush on exitNativeStepAndFlush");
+                    return;
+                }
+            }
+
+            helper.succeed();
+        } finally {
+            if (!ram.isRemoved()) {
+                container.removeSubLevel(ram, SubLevelRemovalReason.REMOVED);
+            }
+            container.processSubLevelRemovals();
+            for (final BlockPos fp : fragileWall) {
+                level.setBlockAndUpdate(fp, Blocks.AIR.defaultBlockState());
+            }
+            level.setBlockAndUpdate(adjacentComplexA, Blocks.AIR.defaultBlockState());
+            level.setBlockAndUpdate(adjacentComplexB, Blocks.AIR.defaultBlockState());
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dz = -1; dz <= 1; dz++) {
+                    level.setChunkForced(baseCx + dx, baseCz + dz, false);
+                }
+            }
+            dev.cerdavia.sableserverguard.lifecycle.RapierStepReentrancyGuard.resetForTests();
             ConfigManager.overrideForTests(previous);
         }
     }

@@ -48,6 +48,7 @@ public final class GuardDiagnostics {
     private static final LongAdder PHYSICS_SOFT_FREEZES = new LongAdder();
     private static final LongAdder PHYSICS_SUBSTEP_CAPS = new LongAdder();
     private static final LongAdder PHYSICS_STATIONARY_JAM_FREEZES = new LongAdder();
+    private static final LongAdder REENTRANT_PHYSICS_OPS_DEFERRED = new LongAdder();
 
     // Collision guard circuit-breaker counters (cold anomaly paths, always tracked)
     private static final LongAdder COLLISION_NON_FINITE_TRIPS = new LongAdder();
@@ -209,6 +210,10 @@ public final class GuardDiagnostics {
         PHYSICS_STATIONARY_JAM_FREEZES.increment();
     }
 
+    public static void recordReentrantPhysicsOpDeferred() {
+        REENTRANT_PHYSICS_OPS_DEFERRED.increment();
+    }
+
     public static void recordCollisionNonFiniteTrip() {
         COLLISION_NON_FINITE_TRIPS.increment();
     }
@@ -289,6 +294,7 @@ public final class GuardDiagnostics {
                 PHYSICS_SOFT_FREEZES.sum(),
                 PHYSICS_SUBSTEP_CAPS.sum(),
                 PHYSICS_STATIONARY_JAM_FREEZES.sum(),
+                REENTRANT_PHYSICS_OPS_DEFERRED.sum(),
                 COLLISION_NON_FINITE_TRIPS.sum(),
                 COLLISION_SPEED_LIMIT_TRIPS.sum(),
                 COLLISION_VOLUME_CAP_TRIPS.sum(),
@@ -330,6 +336,7 @@ public final class GuardDiagnostics {
         PHYSICS_SOFT_FREEZES.reset();
         PHYSICS_SUBSTEP_CAPS.reset();
         PHYSICS_STATIONARY_JAM_FREEZES.reset();
+        REENTRANT_PHYSICS_OPS_DEFERRED.reset();
         COLLISION_NON_FINITE_TRIPS.reset();
         COLLISION_SPEED_LIMIT_TRIPS.reset();
         COLLISION_VOLUME_CAP_TRIPS.reset();
@@ -368,6 +375,7 @@ public final class GuardDiagnostics {
             long physicsSoftFreezes,
             long physicsSubstepCaps,
             long physicsStationaryJamFreezes,
+            long reentrantPhysicsOpsDeferred,
             long collisionNonFiniteTrips,
             long collisionSpeedLimitTrips,
             long collisionVolumeCapTrips,

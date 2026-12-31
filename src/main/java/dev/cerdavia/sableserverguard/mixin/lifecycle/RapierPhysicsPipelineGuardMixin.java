@@ -9,6 +9,7 @@ import dev.cerdavia.sableserverguard.chunk.SableNonLoadingScope;
 import dev.cerdavia.sableserverguard.config.ConfigManager;
 import dev.cerdavia.sableserverguard.diagnostics.GuardDiagnostics;
 import dev.cerdavia.sableserverguard.lifecycle.PhysicsOverloadGuard;
+import dev.cerdavia.sableserverguard.lifecycle.RapierStepReentrancyGuard;
 import dev.ryanhcode.sable.Sable;
 import dev.ryanhcode.sable.api.physics.PhysicsPipelineBody;
 import dev.ryanhcode.sable.api.physics.constraint.PhysicsConstraintConfiguration;
@@ -31,6 +32,7 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import org.joml.Quaterniondc;
 import org.joml.Vector3d;
@@ -199,16 +201,52 @@ public abstract class RapierPhysicsPipelineGuardMixin implements RapierPipelineB
             final boolean attachToSubLevel,
             final CallbackInfo ci
     ) {
-        if (!attachToSubLevel || this.level == null) {
-            return;
+        if (attachToSubLevel && this.level != null) {
+            final ServerSubLevelContainer container = SubLevelContainer.getContainer(this.level);
+            if (container != null) {
+                final LevelPlot plot = container.getPlot(chunkX, chunkZ);
+                if (plot != null && plot.getSubLevel() instanceof ServerSubLevel sl && this.sableGuard$isDetachedSubLevel(sl)) {
+                    this.sableGuard$noteGuardTrip(sl, "handleChunkSectionAddition");
+                    ci.cancel();
+                    return;
+                }
+            }
         }
-        final ServerSubLevelContainer container = SubLevelContainer.getContainer(this.level);
-        if (container == null) {
-            return;
+        if (RapierStepReentrancyGuard.isInNativeStep()) {
+            final RapierPhysicsPipeline self = (RapierPhysicsPipeline) (Object) this;
+            RapierStepReentrancyGuard.defer(() -> {
+                if (this.level == null) {
+                    return;
+                }
+                final LevelChunk chunk = this.level.getChunkSource().getChunkNow(chunkX, chunkZ);
+                if (chunk == null) {
+                    return;
+                }
+                final int secIdx = this.level.getSectionIndexFromSectionY(sectionY);
+                if (secIdx < 0 || secIdx >= chunk.getSectionsCount()) {
+                    return;
+                }
+                self.handleChunkSectionAddition(chunk.getSection(secIdx), chunkX, sectionY, chunkZ, attachToSubLevel);
+            });
+            ci.cancel();
         }
-        final LevelPlot plot = container.getPlot(chunkX, chunkZ);
-        if (plot != null && plot.getSubLevel() instanceof ServerSubLevel sl && this.sableGuard$isDetachedSubLevel(sl)) {
-            this.sableGuard$noteGuardTrip(sl, "handleChunkSectionAddition");
+    }
+
+    @Inject(
+            method = "handleChunkSectionRemoval(III)V",
+            at = @At("HEAD"),
+            cancellable = true,
+            require = 1
+    )
+    private void sableGuard$deferReentrantChunkSectionRemoval(
+            final int chunkX,
+            final int sectionY,
+            final int chunkZ,
+            final CallbackInfo ci
+    ) {
+        if (RapierStepReentrancyGuard.isInNativeStep()) {
+            final RapierPhysicsPipeline self = (RapierPhysicsPipeline) (Object) this;
+            RapierStepReentrancyGuard.defer(() -> self.handleChunkSectionRemoval(chunkX, sectionY, chunkZ));
             ci.cancel();
         }
     }
@@ -257,12 +295,39 @@ public abstract class RapierPhysicsPipelineGuardMixin implements RapierPipelineB
             return;
         }
         final ServerSubLevelContainer container = SubLevelContainer.getContainer(this.level);
-        if (container == null || !container.inBounds(sectionPos.x(), sectionPos.z())) {
-            return;
+        ServerSubLevel plotSubLevel = null;
+        if (container != null && container.inBounds(sectionPos.x(), sectionPos.z())) {
+            final LevelPlot plot = container.getPlot(sectionPos.x(), sectionPos.z());
+            if (plot == null || !(plot.getSubLevel() instanceof ServerSubLevel sl) || this.sableGuard$isDetachedSubLevel(sl)) {
+                this.sableGuard$noteGuardTrip(plot != null ? plot.getSubLevel() : sectionPos, "handleBlockChange");
+                ci.cancel();
+                return;
+            }
+            plotSubLevel = sl;
         }
-        final LevelPlot plot = container.getPlot(sectionPos.x(), sectionPos.z());
-        if (plot == null || !(plot.getSubLevel() instanceof ServerSubLevel sl) || this.sableGuard$isDetachedSubLevel(sl)) {
-            this.sableGuard$noteGuardTrip(plot != null ? plot.getSubLevel() : sectionPos, "handleBlockChange");
+        if (RapierStepReentrancyGuard.isInNativeStep()) {
+            final RapierPhysicsPipeline self = (RapierPhysicsPipeline) (Object) this;
+            final int cx = sectionPos.x();
+            final int sy = sectionPos.y();
+            final int cz = sectionPos.z();
+            final ServerSubLevel deferredPlotSubLevel = plotSubLevel;
+            RapierStepReentrancyGuard.defer(() -> {
+                if (this.level == null) {
+                    return;
+                }
+                final LevelChunk chunk = this.level.getChunkSource().getChunkNow(cx, cz);
+                if (chunk == null) {
+                    return;
+                }
+                final int secIdx = this.level.getSectionIndexFromSectionY(sy);
+                if (secIdx < 0 || secIdx >= chunk.getSectionsCount()) {
+                    return;
+                }
+                self.handleBlockChange(sectionPos, chunk.getSection(secIdx), localX, localY, localZ, oldState, newState);
+                if (deferredPlotSubLevel != null && !this.sableGuard$isDetachedSubLevel(deferredPlotSubLevel)) {
+                    self.onStatsChanged(deferredPlotSubLevel);
+                }
+            });
             ci.cancel();
         }
     }
@@ -320,6 +385,27 @@ public abstract class RapierPhysicsPipelineGuardMixin implements RapierPipelineB
     }
 
     @WrapOperation(
+            method = "physicsTick(D)V",
+            at = @At(
+                    value = "INVOKE",
+                    target = "Ldev/ryanhcode/sable/physics/impl/rapier/Rapier3D;step(JD)V"
+            ),
+            require = 1
+    )
+    private void sableGuard$guardNativeStepReentrancy(
+            final long sceneHandle,
+            final double dt,
+            final Operation<Void> original
+    ) {
+        RapierStepReentrancyGuard.enterNativeStep();
+        try {
+            original.call(sceneHandle, dt);
+        } finally {
+            RapierStepReentrancyGuard.exitNativeStepAndFlush();
+        }
+    }
+
+    @WrapOperation(
             method = "processCollisionEffects()V",
             at = @At(
                     value = "INVOKE",
@@ -349,6 +435,12 @@ public abstract class RapierPhysicsPipelineGuardMixin implements RapierPipelineB
     private void sableGuard$guardOnStatsChanged(final ServerSubLevel subLevel, final CallbackInfo ci) {
         if (subLevel == null || this.sableGuard$isDetachedSubLevel(subLevel)) {
             this.sableGuard$noteGuardTrip(subLevel, "onStatsChanged");
+            ci.cancel();
+            return;
+        }
+        if (RapierStepReentrancyGuard.isInNativeStep()) {
+            final RapierPhysicsPipeline self = (RapierPhysicsPipeline) (Object) this;
+            RapierStepReentrancyGuard.defer(() -> self.onStatsChanged(subLevel));
             ci.cancel();
         }
     }

@@ -2,6 +2,14 @@
 
 All notable changes to **Sable Server Guard** are documented in this file.
 
+## [1.3.3] - 2026-12-31
+
+### Fixed
+- **Eliminated single-thread native Rust self-deadlock inside `Rapier3D.step` (`RapierStepReentrancyGuard`, `RapierPhysicsPipelineGuardMixin`)**:
+  - Upstream Sable invokes JNI collision callbacks (`FragileBlockCallback#onHit`, `ExplosiveBlockCallback#onHit`, etc.) while native `sable_rapier`'s `Rapier3D.step` still holds non-reentrant Rust locks on the active scene and global voxel collider registry. When `Level#destroyBlock` / `setBlock` synchronously re-enters `RapierPhysicsPipeline#handleBlockChange` -> `RapierVoxelColliderBakery` -> `Rapier3D.newVoxelCollider` / `changeBlock`, the server thread permanently self-deadlocks until `ServerHangWatchdog` terminates the JVM.
+  - Wraps `Rapier3D.step(long, double)` in `RapierPhysicsPipeline#physicsTick` with a thread-local native-step guard and defers any re-entrant `handleBlockChange`, `handleChunkSectionAddition`, `handleChunkSectionRemoval`, and `onStatsChanged` calls into a bounded FIFO queue (`4,096` cap), flushing them immediately in the `finally` block once `Rapier3D.step` returns and releases its native locks (within the same tick, before the next physics substep runs).
+  - Added `重入延迟防死锁` diagnostic counter to `/sableguard status`, unit tests (`RapierStepReentrancyGuardTest`), and live NeoForge GameTest coverage.
+
 ## [1.3.2] - 2026-12-31
 
 ### Performance & Fixed
