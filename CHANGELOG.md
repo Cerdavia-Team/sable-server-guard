@@ -2,6 +2,12 @@
 
 All notable changes to **Sable Server Guard** are documented in this file.
 
+## [1.3.5] - 2027-01-01
+
+- Check the UUID of a saved slot before reusing a pointer when serializing active or held sub-levels. A stale pointer causes Sable to allocate a fresh record without unlinking the foreign owner.
+- Verify ownership before removing an index entry and again when a queued deletion is committed. Cache UUIDs per open file and invalidate before writes and clears.
+- Added four regression tests covering overwrite, unlink, delayed clear after slot reuse and a held transfer across regions. All 34 required GameTests passed with Sable 2.0.6. This prevents a specific data-loss path. It does not reconstruct damaged files or repair historical aliases.
+
 ## [1.3.4] - 2026-12-31
 
 ### Fixed

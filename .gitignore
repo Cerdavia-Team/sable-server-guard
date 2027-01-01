@@ -28,3 +28,19 @@ desktop.ini
 *.tmp
 hs_err_pid*.log
 replay_pid*.log
+
+# Local deployment files and credentials
+.env*
+node_modules/
+dist/
+release/
+config.json
+*.local.json
+*.key
+*.pem
+*.p12
+*.jks
+*.crt
+*.cer
+*.pfx
+*.keystore

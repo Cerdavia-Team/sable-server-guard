@@ -59,6 +59,121 @@ public final class SableGuardGameTests {
     private SableGuardGameTests() {
     }
 
+    @GameTest(template = "empty", batch = "slot_pending", timeoutTicks = 120)
+    public static void queuedClearChecksSlotAgain(final GameTestHelper helper) {
+        final ServerLevel level = helper.getLevel();
+        final ServerSubLevelContainer container = SubLevelContainer.getContainer(level);
+        final var map = container.getHoldingChunkMap();
+        final BlockPos source = helper.absolutePos(new BlockPos(1, 2, 1));
+        level.setBlockAndUpdate(source, Blocks.STONE.defaultBlockState());
+        final ServerSubLevel body = assemble(level, source, List.of(source));
+        map.saveAll();
+        final var slot = body.getLastSerializationPointer();
+        final var replacement = map.getStorage().attemptLoadSubLevel(slot.chunkPos(), slot.local());
+        container.removeSubLevel(body, SubLevelRemovalReason.REMOVED);
+        container.processSubLevelRemovals();
+        UUID other = UUID.randomUUID();
+        replacement.fullTag().putUUID("uuid", other);
+        map.getStorage().attemptSaveSubLevel(slot, replacement);
+        map.saveAll();
+        final var stored = map.getStorage().attemptLoadSubLevel(slot.chunkPos(), slot.local());
+        if (stored == null || !other.equals(stored.uuid())) {
+            helper.fail("Queued clear removed a reused slot");
+            return;
+        }
+        map.getStorage().attemptSaveSubLevel(slot, null);
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", batch = "slot_held", timeoutTicks = 120)
+    public static void heldMovePreservesForeignSlot(final GameTestHelper helper) {
+        final ServerLevel level = helper.getLevel();
+        final ServerSubLevelContainer container = SubLevelContainer.getContainer(level);
+        final var map = container.getHoldingChunkMap();
+        final BlockPos source = helper.absolutePos(new BlockPos(1, 2, 1));
+        level.setBlockAndUpdate(source, Blocks.STONE.defaultBlockState());
+        final ServerSubLevel body = assemble(level, source, List.of(source));
+        map.saveAll();
+        final var slot = body.getLastSerializationPointer();
+        final var data = map.getStorage().attemptLoadSubLevel(slot.chunkPos(), slot.local());
+        final UUID other = UUID.randomUUID();
+        data.fullTag().putUUID("uuid", other);
+        map.getStorage().attemptSaveSubLevel(slot, data);
+        final var destination = new net.minecraft.world.level.ChunkPos(slot.chunkPos().x + 45, slot.chunkPos().z);
+        map.moveToUnloaded(body, destination);
+        container.processSubLevelRemovals();
+        final var held = map.getHoldingSubLevel(body.getUniqueId());
+        if (held == null) {
+            helper.fail("Test body was not held");
+            return;
+        }
+        // collectReadySubLevels uses world bounds, not the holder key. Keep this fixture unloaded.
+        int x = destination.getMinBlockX(), z = destination.getMinBlockZ();
+        held.data().bounds().set(x, 60, z, x + 1, 61, z + 1);
+        map.saveAll();
+        final var original = map.getStorage().attemptLoadSubLevel(slot.chunkPos(), slot.local());
+        final var moved = held.pointer();
+        if (original == null || !other.equals(original.uuid()) || moved == null || !destination.equals(moved.chunkPos())
+                || !body.getUniqueId().equals(map.getStorage().attemptLoadSubLevel(destination, moved.local()).uuid())) {
+            helper.fail("Held transfer corrupted another slot or lost the moved body");
+            return;
+        }
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", batch = "slot_guard", timeoutTicks = 120)
+    public static void staleSlotDoesNotOverwriteAnotherShip(final GameTestHelper helper) {
+        verifySlotOwnership(helper, false);
+    }
+
+    @GameTest(template = "empty", batch = "slot_deletion", timeoutTicks = 120)
+    public static void staleSlotDoesNotDeleteAnotherShip(final GameTestHelper helper) {
+        verifySlotOwnership(helper, true);
+    }
+
+    private static void verifySlotOwnership(final GameTestHelper helper, final boolean delete) {
+        final ServerLevel level = helper.getLevel();
+        final ServerSubLevelContainer container = SubLevelContainer.getContainer(level);
+        final var map = container.getHoldingChunkMap();
+        final BlockPos source = helper.absolutePos(new BlockPos(1, 2, 1));
+        level.setBlockAndUpdate(source, Blocks.STONE.defaultBlockState());
+        final ServerSubLevel first = assemble(level, source, List.of(source));
+        map.saveAll();
+        final var slot = first.getLastSerializationPointer();
+        if (slot == null) {
+            helper.fail("Missing initial serialization pointer");
+            return;
+        }
+        final BlockPos next = source.offset((source.getX() & 15) > 7 ? -3 : 3, 0, 0);
+        level.setBlockAndUpdate(next, Blocks.GOLD_BLOCK.defaultBlockState());
+        final ServerSubLevel second = assemble(level, next, List.of(next));
+        second.setLastSerializationPointer(slot);
+        if (delete) {
+            container.removeSubLevel(second, SubLevelRemovalReason.REMOVED);
+            container.processSubLevelRemovals();
+        }
+        map.saveAll();
+        final var firstRecord = map.getStorage().attemptLoadSubLevel(slot.chunkPos(), slot.local());
+        final var holder = map.getStorage().attemptLoadHoldingChunk(slot.chunkPos());
+        if (firstRecord == null || !firstRecord.uuid().equals(first.getUniqueId())
+                || holder == null || !holder.getSubLevelPointers().contains(slot.local())) {
+            helper.fail("Stale pointer overwrote or unlinked the first ship");
+            return;
+        }
+        if (!delete) {
+            final var saved = second.getLastSerializationPointer();
+            if (saved == null || saved.equals(slot)
+                    || !map.getStorage().attemptLoadSubLevel(saved.chunkPos(), saved.local()).uuid().equals(second.getUniqueId())) {
+                helper.fail("Stale pointer did not receive a separate slot");
+                return;
+            }
+            container.removeSubLevel(second, SubLevelRemovalReason.REMOVED);
+        }
+        container.removeSubLevel(first, SubLevelRemovalReason.REMOVED);
+        map.saveAll();
+        helper.succeed();
+    }
+
     @GameTest(template = "empty", batch = "lifecycle", timeoutTicks = 160)
     public static void normalTickSaveAndIdempotentRemoval(final GameTestHelper helper) {
         final ServerLevel level = helper.getLevel();
