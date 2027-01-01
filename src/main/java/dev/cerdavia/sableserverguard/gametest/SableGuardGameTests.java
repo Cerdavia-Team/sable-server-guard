@@ -59,6 +59,47 @@ public final class SableGuardGameTests {
     private SableGuardGameTests() {
     }
 
+    @GameTest(template = "empty", batch = "slot_reservation", timeoutTicks = 120)
+    public static void danglingIndexNeverClaimsFreshShip(final GameTestHelper helper) {
+        final ServerLevel level = helper.getLevel();
+        final ServerSubLevelContainer container = SubLevelContainer.getContainer(level);
+        final BlockPos source = helper.absolutePos(new BlockPos(1, 2, 1));
+        level.setBlockAndUpdate(source, Blocks.STONE.defaultBlockState());
+        final ServerSubLevel body = assemble(level, source, List.of(source));
+        var data = dev.ryanhcode.sable.sublevel.storage.serialization.SubLevelSerializer.toData(body, List.of());
+        var origin = new net.minecraft.world.level.ChunkPos(-1, -1);
+        var target = new net.minecraft.world.level.ChunkPos(-29, -2);
+        var holder = new dev.ryanhcode.sable.sublevel.storage.holding.SubLevelHoldingChunk(origin);
+        var stale = new dev.ryanhcode.sable.sublevel.storage.holding.SavedSubLevelPointer((short) 0, (short) 0);
+        holder.getSubLevelPointers().add(stale);
+        try (var storage = new dev.ryanhcode.sable.sublevel.storage.serialization.SubLevelStorage(
+                java.nio.file.Files.createTempDirectory("sable-slot-check"))) {
+            storage.attemptSaveHoldingChunk(origin, holder);
+            var pointer = storage.attemptSaveSubLevel(target, data);
+            if (pointer == null || pointer.subLevelIndex() != 1) {
+                helper.fail("Allocator gave a new body to a stale holding chunk");
+                return;
+            }
+            var otherRegion = storage.attemptSaveSubLevel(new net.minecraft.world.level.ChunkPos(0, 0), data);
+            if (otherRegion == null || otherRegion.subLevelIndex() != 0) {
+                helper.fail("Reservation crossed region boundaries");
+                return;
+            }
+            holder.getSubLevelPointers().clear();
+            storage.attemptSaveHoldingChunk(origin, holder);
+            var reused = storage.attemptSaveSubLevel(target, data);
+            if (reused == null || reused.subLevelIndex() != 0) {
+                helper.fail("Cleared reference remained reserved");
+                return;
+            }
+        } catch (java.io.IOException error) {
+            helper.fail(error.toString());
+            return;
+        }
+        container.removeSubLevel(body, SubLevelRemovalReason.REMOVED);
+        helper.succeed();
+    }
+
     @GameTest(template = "empty", batch = "slot_pending", timeoutTicks = 120)
     public static void queuedClearChecksSlotAgain(final GameTestHelper helper) {
         final ServerLevel level = helper.getLevel();

@@ -17,6 +17,7 @@
     "lifecycle.SubLevelHoldingChunkMapGuardMixin",
     "lifecycle.StorageAccess",
     "lifecycle.SlotOwnersMixin",
+    "lifecycle.ReferencedSlotMixin",
     "lifecycle.SerializationPointerGuardMixin",
     "lifecycle.SubLevelHoldingChunkGuardMixin",
     "lifecycle.RigidBodyHandleGuardMixin",

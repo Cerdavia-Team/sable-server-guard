@@ -20,6 +20,10 @@ import java.util.UUID;
 @Mixin(value = SubLevelStorageFile.class, remap = false)
 public abstract class SlotOwnersMixin implements SlotOwners {
     @Shadow public abstract CompoundTag read(int index) throws IOException;
+    @Shadow @org.spongepowered.asm.mixin.Final protected java.util.BitSet usedIndices;
+
+    @Override public int sableGuard$nextUsed(int start) { return usedIndices.nextSetBit(start); }
+    @Override public int sableGuard$nextFree(int start) { return usedIndices.nextClearBit(start); }
     @Unique private final Map<Integer, UUID> sableGuard$owners = new HashMap<>();
 
     @Override

@@ -2,6 +2,11 @@
 
 All notable changes to **Sable Server Guard** are documented in this file.
 
+## [1.3.6] - 2027-01-01
+
+- Reserve body slots still referenced by a holding index, including references from other chunks in the same region. Scan occupied index entries on demand and discard the reservation cache on index updates and flush. No historical records are rewritten by this check.
+- Added a negative-coordinate regression for stale references, reuse after index updates and isolation across regions. Reproduced the faulty allocation on 1.3.5. All 35 required GameTests and 76 integration tests passed with Sable 2.0.6.
+
 ## [1.3.5] - 2027-01-01
 
 - Check the UUID of a saved slot before reusing a pointer when serializing active or held sub-levels. A stale pointer causes Sable to allocate a fresh record without unlinking the foreign owner.
