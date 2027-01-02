@@ -2,6 +2,12 @@
 
 All notable changes to **Sable Server Guard** are documented in this file.
 
+## [1.3.7] - 2027-01-02
+
+- Bound per-projection game event scans after Sable rewrites section coordinates. Reject inverted and excessive ranges with rate-limited diagnostics before entering the nested section loops.
+- Avoid creating empty listener registries when dispatching events to vanilla LevelChunk instances. Listener registration, removal and custom chunk implementations retain their own lookup behavior.
+- Added boundary, listener delivery and repeated sub-level assembly/removal coverage. 44 unit tests and 37 GameTests passed in isolation. This mitigates the observed failure path without claiming reproduction of a specific out-of-memory incident.
+
 ## [1.3.6] - 2027-01-01
 
 - Reserve body slots still referenced by a holding index, including references from other chunks in the same region. Scan occupied index entries on demand and discard the reservation cache on index updates and flush. No historical records are rewritten by this check.

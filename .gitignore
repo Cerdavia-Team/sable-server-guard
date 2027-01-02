@@ -44,3 +44,6 @@ config.json
 *.cer
 *.pfx
 *.keystore
+
+*.jar
+!gradle/wrapper/gradle-wrapper.jar

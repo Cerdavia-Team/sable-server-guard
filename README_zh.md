@@ -97,3 +97,5 @@
 Copyright (C) 2026 Cerdavia Team.
 
 本项目采用 **GNU General Public License v3.0（GPL-3.0-only）** 开源许可，详见 [LICENSE](LICENSE)。
+
+1.3.7 在子空间坐标转换后检查事件扫描范围。分发时复用已有监听表，保留原版注册与注销行为。遇到异常只跳过对应投影，并按次数限量记录。

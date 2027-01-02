@@ -5,6 +5,8 @@
   "plugin": "dev.cerdavia.sableserverguard.SableGuardMixinPlugin",
   "compatibilityLevel": "JAVA_21",
   "mixins": [
+    "lifecycle.ListenerSectionsAccess",
+    "lifecycle.GameEventRangeMixin",
     "lifecycle.LevelPlotGuardMixin",
     "lifecycle.BoundTickingBlockEntityGuardMixin",
     "lifecycle.ServerSubLevelGuardMixin",

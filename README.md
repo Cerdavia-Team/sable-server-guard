@@ -100,3 +100,5 @@ To run the live NeoForge GameTest suite locally, place the target runtime mod JA
 Copyright (C) 2026 Cerdavia Team.
 
 This project is licensed under the **GNU General Public License v3.0** (`GPL-3.0-only`). See [LICENSE](LICENSE) for the full text.
+
+1.3.7 bounds game event scans after projection and avoids allocating empty listener tables during dispatch. Invalid projections are skipped individually and logged at powers of two.

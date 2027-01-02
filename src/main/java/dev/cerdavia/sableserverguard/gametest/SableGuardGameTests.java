@@ -56,6 +56,64 @@ import org.joml.Vector3d;
 @GameTestHolder(SableServerGuard.MOD_ID)
 @PrefixGameTestTemplate(false)
 public final class SableGuardGameTests {
+
+    @GameTest(template = "empty", batch = "event_dispatch", timeoutTicks = 140)
+    public static void noEmptyRegistriesAndLiveFlapListener(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        BlockPos pos = helper.absolutePos(new BlockPos(2, 3, 2));
+        var chunk = level.getChunkAt(pos);
+        var tables = ((dev.cerdavia.sableserverguard.mixin.lifecycle.ListenerSectionsAccess) chunk)
+                .sableguard$listenerSections();
+        var before = new java.util.HashSet<>(tables.keySet());
+        var event = net.minecraft.world.level.gameevent.GameEvent.FLAP;
+        var ctx = net.minecraft.world.level.gameevent.GameEvent.Context.of((net.minecraft.world.entity.Entity)null);
+        for (int i = 0; i < 512; i++) {
+            level.gameEvent(event, pos.above((i % 32) * 16), ctx);
+        }
+        if (!before.equals(tables.keySet())) { helper.fail("Probe allocated empty tables"); return; }
+        int[] heard = {0};
+        var listener = new net.minecraft.world.level.gameevent.GameEventListener() {
+            public net.minecraft.world.level.gameevent.PositionSource getListenerSource() {
+                return new net.minecraft.world.level.gameevent.BlockPositionSource(pos);
+            }
+            public int getListenerRadius() { return 16; }
+            public boolean handleGameEvent(ServerLevel world,
+                    net.minecraft.core.Holder<net.minecraft.world.level.gameevent.GameEvent> type,
+                    net.minecraft.world.level.gameevent.GameEvent.Context source, net.minecraft.world.phys.Vec3 point) {
+                if (type == event) heard[0]++;
+                return true;
+            }
+        };
+        var table = chunk.getListenerRegistry(net.minecraft.core.SectionPos.blockToSectionCoord(pos.getY()));
+        table.register(listener);
+        try {
+            level.gameEvent(event, pos, ctx);
+        } finally {
+            table.unregister(listener);
+        }
+        level.gameEvent(event, pos, ctx);
+        if (heard[0] != 1) { helper.fail("Listener must receive exactly one event"); return; }
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty", batch = "projected_flap", timeoutTicks = 140)
+    public static void boundedShipFlapDispatch(GameTestHelper helper) {
+        ServerLevel level = helper.getLevel();
+        var container = SubLevelContainer.getContainer(level);
+        BlockPos origin = helper.absolutePos(new BlockPos(1, 2, 1));
+        for (int i = 0; i < 4; i++) {
+            level.setBlockAndUpdate(origin, Blocks.STONE.defaultBlockState());
+            var body = assemble(level, origin, List.of(origin));
+            try {
+                var ctx = net.minecraft.world.level.gameevent.GameEvent.Context.of((net.minecraft.world.entity.Entity)null);
+                for (int j = 0; j < 64; j++)
+                    level.gameEvent(net.minecraft.world.level.gameevent.GameEvent.FLAP, origin, ctx);
+            } finally {
+                container.removeSubLevel(body, SubLevelRemovalReason.REMOVED);
+            }
+        }
+        helper.succeed();
+    }
     private SableGuardGameTests() {
     }
 
