@@ -2,6 +2,11 @@
 
 All notable changes to **Sable Server Guard** are documented in this file.
 
+## [1.3.8] - Candidate
+
+- Resolve explicit retrieval of a held sub-level after a chunk crossing and before the next save. Only use a unique, already resident holder matching the requested UUID, old pointer and object identity on the server thread. Preserve Sable's dependency, dirty flag and serialization logic.
+- Added a save, unload to a different chunk, retrieve and re-save regression. This guards a transient lookup miss and cannot restore a deleted ship.
+
 ## [1.3.7] - 2027-01-02
 
 - Bound per-projection game event scans after Sable rewrites section coordinates. Reject inverted and excessive ranges with rate-limited diagnostics before entering the nested section loops.

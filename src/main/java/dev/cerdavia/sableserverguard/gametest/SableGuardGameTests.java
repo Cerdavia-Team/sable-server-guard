@@ -1999,4 +1999,39 @@ public final class SableGuardGameTests {
             ConfigManager.overrideForTests(previous);
         }
     }
+
+    @GameTest(template = "empty", batch = "waystone_held_move", timeoutTicks = 120)
+    public static void snatchFollowsHeldShipBeforeNextSave(final GameTestHelper helper) {
+        final ServerLevel level = helper.getLevel();
+        final ServerSubLevelContainer container = SubLevelContainer.getContainer(level);
+        final var map = container.getHoldingChunkMap();
+        final BlockPos source = helper.absolutePos(new BlockPos(1, 2, 1));
+        level.setBlockAndUpdate(source, Blocks.STONE.defaultBlockState());
+        final ServerSubLevel body = assemble(level, source, List.of(source));
+        final UUID id = body.getUniqueId();
+        map.saveAll();
+        final var saved = body.getLastSerializationPointer();
+        final var destination = new net.minecraft.world.level.ChunkPos(saved.chunkPos().x + 55, saved.chunkPos().z);
+        map.moveToUnloaded(body, destination);
+        container.processSubLevelRemovals();
+        final var held = map.getHoldingSubLevel(id);
+        if (held == null || !saved.equals(held.pointer()) || container.getSubLevel(id) != null) {
+            helper.fail("Expected held body with previous save pointer before next save");
+            return;
+        }
+        map.snatchAndLoad(saved, id);
+        final var restored = container.getSubLevel(id);
+        if (restored == null || map.getHoldingSubLevel(id) != null) {
+            helper.fail("Stale chunk key failed to retrieve the currently held ship");
+            return;
+        }
+        map.saveAll();
+        final var slot = ((ServerSubLevel) restored).getLastSerializationPointer();
+        final var persisted = map.getStorage().attemptLoadSubLevel(slot.chunkPos(), slot.local());
+        if (persisted == null || !id.equals(persisted.uuid())) {
+            helper.fail("Restored ship did not persist under its own UUID");
+            return;
+        }
+        helper.succeed();
+    }
 }

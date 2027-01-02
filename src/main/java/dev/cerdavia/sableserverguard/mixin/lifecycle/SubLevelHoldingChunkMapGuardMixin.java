@@ -1,6 +1,12 @@
 package dev.cerdavia.sableserverguard.mixin.lifecycle;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import dev.cerdavia.sableserverguard.config.ConfigManager;
+import dev.ryanhcode.sable.sublevel.storage.holding.GlobalSavedSubLevelPointer;
+import dev.ryanhcode.sable.sublevel.storage.holding.SubLevelHoldingChunk;
+import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectMap;
+import java.util.UUID;
 import dev.cerdavia.sableserverguard.diagnostics.GuardDiagnostics;
 import dev.cerdavia.sableserverguard.lifecycle.HoldingThrashGuard;
 import dev.cerdavia.sableserverguard.lifecycle.SubLevelBoundsHelper;
@@ -21,6 +27,38 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class SubLevelHoldingChunkMapGuardMixin {
     @Shadow @Final private ServerLevel level;
     @Shadow @Final private ServerSubLevelContainer container;
+    @Shadow @Final private Object2ObjectMap<UUID, HoldingSubLevel> allHoldingSubLevels;
+    @Shadow @Final private Long2ObjectMap<SubLevelHoldingChunk> loadedHoldingChunks;
+
+    // After crossing a chunk boundary a held body still carries its previous on-disk pointer.
+    // Redirect only this snatch lookup. Sable owns dependency loading, dirty flags and serialization.
+    @ModifyExpressionValue(
+            method = "snatchAndLoad",
+            at = @At(value = "INVOKE", target =
+                    "Ldev/ryanhcode/sable/sublevel/storage/holding/GlobalSavedSubLevelPointer;chunkPos()Lnet/minecraft/world/level/ChunkPos;"),
+            require = 1
+    )
+    private ChunkPos sableGuard$useCurrentHolder(final ChunkPos savedChunk,
+                                                final GlobalSavedSubLevelPointer pointer, final UUID id) {
+        if (!ConfigManager.get().lifecycleEnabled() || id == null || !this.level.getServer().isSameThread()
+                || this.container.getSubLevel(id) != null) {
+            return savedChunk;
+        }
+        final HoldingSubLevel held = this.allHoldingSubLevels.get(id);
+        if (held == null || !pointer.equals(held.pointer()) || !id.equals(held.data().uuid())) {
+            return savedChunk;
+        }
+        // Only inspect memory on explicit retrieval. Never load a chunk to find a candidate.
+        ChunkPos found = null;
+        for (final SubLevelHoldingChunk chunk : this.loadedHoldingChunks.values()) {
+            for (final HoldingSubLevel entry : chunk.getLoadedHoldingSubLevels()) {
+                if (!id.equals(entry.data().uuid())) continue;
+                if (entry != held || found != null || savedChunk.equals(chunk.getChunkPos())) return savedChunk;
+                found = chunk.getChunkPos();
+            }
+        }
+        return found == null ? savedChunk : found;
+    }
 
     @Inject(
             method = "saveAll()V",

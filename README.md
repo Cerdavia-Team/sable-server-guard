@@ -95,6 +95,10 @@ To run the live NeoForge GameTest suite locally, place the target runtime mod JA
 
 ---
 
+## Pending retrieval fix (1.3.8)
+
+Explicit retrieval can run before a moved sub-level has a new save pointer. In that window the lifecycle guard checks the current in-memory holder before Sable reads the previous chunk. The check runs only during retrieval. It does not rewrite pointers or load extra chunks.
+
 ## License
 
 Copyright (C) 2026 Cerdavia Team.
